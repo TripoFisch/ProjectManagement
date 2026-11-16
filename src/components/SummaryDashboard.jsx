@@ -1,59 +1,74 @@
 import React, { useMemo } from 'react';
 import { isLate, formatDate } from '../utils/dateUtils.js';
+import { getLeafTasks, buildChildrenMap, getAllLeafDescendants } from '../utils/treeUtils.js';
+import EmptyState from './EmptyState.jsx';
 
-export default function SummaryDashboard({ tasks = [], owners = [], maintenanceEntries = [], onFocusSection, onFocusTask }) {
+export default function SummaryDashboard({
+  tasks = [],
+  owners = [],
+  maintenanceEntries = [],
+  onFocusSection,
+  onFocusTask,
+  onNavigate,
+  onCreateFirstTask,
+  onLoadStarterTemplate,
+}) {
 
-  /* ── Leaf tasks (no children) ────────────────────────── */
-  const leafTasks = useMemo(
-    () => tasks.filter((t) => !tasks.some((c) => c.parentId === t.id)),
-    [tasks]
-  );
+  /* ── Leaf tasks (no children) in O(N) ────────────────── */
+  const leafTasks = useMemo(() => getLeafTasks(tasks), [tasks]);
 
   /* ── Overall stats ───────────────────────────────────── */
   const stats = useMemo(() => {
-    const total      = leafTasks.length;
-    const completed  = leafTasks.filter((t) => t.dateFinished || t.status === 'Completed').length;
-    const late       = leafTasks.filter((t) => isLate(t.targetDateFinish, t.dateFinished) && t.status !== 'Completed').length;
-    const inProgress = leafTasks.filter((t) => t.status === 'In Progress' && !t.dateFinished).length;
-    const notStarted = total - completed - inProgress;
+    const total = leafTasks.length;
+    let completed = 0;
+    let late = 0;
+    let inProgress = 0;
+    for (const t of leafTasks) {
+      const isDone = Boolean(t.dateFinished || t.status === 'Completed');
+      if (isDone) {
+        completed++;
+      } else {
+        if (isLate(t.targetDateFinish, t.dateFinished)) late++;
+        if (t.status === 'In Progress') inProgress++;
+      }
+    }
+    const notStarted = Math.max(0, total - completed - inProgress);
     return {
-      total, completed, late, inProgress,
-      notStarted: Math.max(0, notStarted),
+      total, completed, late, inProgress, notStarted,
       pctCompleted:  total ? Math.round((completed  / total) * 100) : 0,
       pctLate:       total ? Math.round((late       / total) * 100) : 0,
       pctInProgress: total ? Math.round((inProgress / total) * 100) : 0,
     };
   }, [leafTasks]);
 
-  /* ── Section (top-level parents) rollups ─────────────── */
+  /* ── Section (top-level parents) rollups in O(N) ─────── */
   const sections = useMemo(() => {
     const topParents = tasks.filter((t) => t.taskType === 'section');
-
-    function getLeaves(parentId) {
-      const direct = tasks.filter((t) => t.parentId === parentId);
-      let leaves = [];
-      for (const child of direct) {
-        if (tasks.some((t) => t.parentId === child.id)) {
-          leaves = leaves.concat(getLeaves(child.id));
-        } else {
-          leaves.push(child);
-        }
-      }
-      return leaves;
-    }
+    const childrenMap = buildChildrenMap(tasks);
 
     return topParents
       .map((p) => {
-        const leaves    = getLeaves(p.id);
-        const total     = leaves.length;
-        const completedLeaves = leaves.filter((c) => c.dateFinished || c.status === 'Completed');
-        const inProgLeaves    = leaves.filter((c) => c.status === 'In Progress' && !c.dateFinished);
-        const lateLeaves      = leaves.filter((c) => isLate(c.targetDateFinish, c.dateFinished) && c.status !== 'Completed');
-        const notStart  = Math.max(0, total - completedLeaves.length - inProgLeaves.length);
-        const pct       = total ? Math.round((completedLeaves.length / total) * 100) : 0;
-        // derive earliest start / latest finish from children
-        const starts  = leaves.map(l => l.targetDateStart).filter(Boolean).sort();
-        const finishes = leaves.map(l => l.targetDateFinish).filter(Boolean).sort();
+        const leaves = getAllLeafDescendants(p.id, childrenMap, [], new Set([p.id]));
+        const total = leaves.length;
+        const completedLeaves = [];
+        const inProgLeaves = [];
+        const lateLeaves = [];
+        let minStart = null;
+        let maxFinish = null;
+
+        for (const c of leaves) {
+          const isDone = Boolean(c.dateFinished || c.status === 'Completed');
+          if (isDone) completedLeaves.push(c);
+          else {
+            if (c.status === 'In Progress') inProgLeaves.push(c);
+            if (isLate(c.targetDateFinish, c.dateFinished)) lateLeaves.push(c);
+          }
+          if (c.targetDateStart && (!minStart || c.targetDateStart < minStart)) minStart = c.targetDateStart;
+          if (c.targetDateFinish && (!maxFinish || c.targetDateFinish > maxFinish)) maxFinish = c.targetDateFinish;
+        }
+
+        const notStart = Math.max(0, total - completedLeaves.length - inProgLeaves.length);
+        const pct = total ? Math.round((completedLeaves.length / total) * 100) : 0;
         return {
           id: p.id, name: p.name, taskType: p.taskType,
           total, notStart, pct,
@@ -63,8 +78,8 @@ export default function SummaryDashboard({ tasks = [], owners = [], maintenanceE
           inProgId: inProgLeaves.length === 1 ? inProgLeaves[0].id : null,
           lateCount: lateLeaves.length,
           lateId: lateLeaves.length === 1 ? lateLeaves[0].id : null,
-          start:  starts[0]  || null,
-          finish: finishes[finishes.length - 1] || null,
+          start: minStart,
+          finish: maxFinish,
           order: p.order ?? 0,
         };
       })
@@ -107,15 +122,23 @@ export default function SummaryDashboard({ tasks = [], owners = [], maintenanceE
       .sort((a, b) => (a.targetDateFinish || '').localeCompare(b.targetDateFinish || ''));
   }, [leafTasks]);
 
-  /* ── Owners stats ────────────────────────────────────── */
+  /* ── Owners stats in O(N + M) ────────────────────────── */
   const ownerStats = useMemo(() => {
     if (!owners) return [];
-    
-    // Ordered predefined list
     const predefinedOrder = ['Gavin', 'Trish', 'Chris', 'Jamie'];
-    
-    const statsList = owners.map(o => {
-      const oTasks = leafTasks.filter(t => t.ownerId === o.id);
+    const tasksByOwner = new Map();
+    for (const t of leafTasks) {
+      if (!t.ownerId) continue;
+      let list = tasksByOwner.get(t.ownerId);
+      if (!list) {
+        list = [];
+        tasksByOwner.set(t.ownerId, list);
+      }
+      list.push(t);
+    }
+
+    const statsList = owners.map((o) => {
+      const oTasks = tasksByOwner.get(o.id) || [];
       const total = oTasks.length;
       const completed = oTasks.filter((t) => t.dateFinished || t.status === 'Completed').length;
       return {
@@ -126,18 +149,16 @@ export default function SummaryDashboard({ tasks = [], owners = [], maintenanceE
       };
     });
 
-    // Sort by predefined order, then by total tasks descending
     statsList.sort((a, b) => {
       const idxA = predefinedOrder.indexOf(a.name);
       const idxB = predefinedOrder.indexOf(b.name);
-      
       if (idxA !== -1 && idxB !== -1) return idxA - idxB;
       if (idxA !== -1) return -1;
       if (idxB !== -1) return 1;
       return b.total - a.total;
     });
-    
-    return statsList.filter(o => o.total > 0 || predefinedOrder.includes(o.name));
+
+    return statsList.filter((o) => o.total > 0 || predefinedOrder.includes(o.name));
   }, [leafTasks, owners]);
 
   /* ── Repairs and Installations ─────────────────────────── */
@@ -171,11 +192,31 @@ export default function SummaryDashboard({ tasks = [], owners = [], maintenanceE
 
   if (leafTasks.length === 0) {
     return (
-      <div className="empty-state glass-panel fade-in-up">
-        <div className="empty-state__icon">📊</div>
-        <div className="empty-state__text">No tasks yet</div>
-        <div className="empty-state__subtext">Import a project plan to see your dashboard.</div>
-      </div>
+      <EmptyState
+        icon="📊"
+        title="Your project dashboard is ready"
+        purpose="Track overall completion percentage, per-owner progress rings, overdue alerts, and recent milestones once you add tasks."
+        primaryAction={
+          onCreateFirstTask
+            ? { label: '+ Create First Task', onClick: onCreateFirstTask }
+            : onNavigate
+              ? { label: 'Open Project Tracker', onClick: () => onNavigate('tracker') }
+              : null
+        }
+        secondaryAction={
+          onNavigate ? { label: 'Import Excel Schedule', onClick: () => onNavigate('import') } : null
+        }
+        templates={
+          onLoadStarterTemplate
+            ? [{ label: '✨ Load Sample Renovation Plan', onClick: onLoadStarterTemplate }]
+            : []
+        }
+        samplePreview={
+          <div className="empty-sample-preview">
+            <span><strong>Dashboard tracks:</strong> Overall % Ring · Owner Workload · Overdue Tasks · 7-Day Milestones &amp; Repairs</span>
+          </div>
+        }
+      />
     );
   }
 

@@ -1,5 +1,8 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { today, formatDate } from '../utils/dateUtils.js';
+import { getLeafTasks } from '../utils/treeUtils.js';
+import { EVENT_LOG_TEMPLATES } from '../utils/starterTemplates.js';
+import EmptyState from './EmptyState.jsx';
 
 const EMPTY_ENTRY = {
   description: '',
@@ -27,14 +30,17 @@ export default function MaintenanceLog({ entries = [], onAdd, onUpdate, onDelete
     [tasks]
   );
 
-  /* Task name lookup */
+  const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  const leafTasks = useMemo(() => getLeafTasks(tasks), [tasks]);
+
+  /* Task name lookup in O(1) */
   const getTaskName = useCallback(
     (taskId) => {
       if (!taskId) return '—';
-      const t = tasks.find(t => t.id === taskId);
+      const t = taskById.get(taskId);
       return t ? t.name : '—';
     },
-    [tasks]
+    [taskById]
   );
 
   /* Sort entries newest first */
@@ -42,13 +48,14 @@ export default function MaintenanceLog({ entries = [], onAdd, onUpdate, onDelete
     // 1. Map manual entries (from maintenance.json)
     const manual = entries.map(e => ({ ...e, isDerived: false }));
 
-    // 2. Map derived entries from completed tasks
-    const getSectionName = (taskId) => {
-      if (!taskId) return '';
-      const t = tasks.find(x => x.id === taskId);
+    // 2. Map derived entries from completed tasks (O(1) per hop with cycle guard)
+    const getSectionName = (taskId, visited = new Set()) => {
+      if (!taskId || visited.has(taskId)) return '';
+      visited.add(taskId);
+      const t = taskById.get(taskId);
       if (!t) return '';
       if (!t.parentId) return t.name;
-      return getSectionName(t.parentId);
+      return getSectionName(t.parentId, visited);
     };
 
     const derived = [];
@@ -99,7 +106,7 @@ export default function MaintenanceLog({ entries = [], onAdd, onUpdate, onDelete
     // 3. Combine and sort
     const all = [...manual, ...derived];
     return all.sort((a, b) => (b.dateOfRepair || '').localeCompare(a.dateOfRepair || ''));
-  }, [entries, tasks]);
+  }, [entries, tasks, taskById]);
 
   /* Group entries by section */
   const sections = useMemo(() => {
@@ -200,9 +207,9 @@ export default function MaintenanceLog({ entries = [], onAdd, onUpdate, onDelete
   return (
     <div>
       {/* Header */}
-      <div className="section-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
-        <h2 className="section-title" style={{ marginBottom: 0 }}>📋 Event Log &amp; Milestones</h2>
-        {!readOnly && <button className="btn btn--primary" onClick={openAdd}>+ Add Entry</button>}
+      <div className="section-header view-header-row">
+        <h2 className="section-title" style={{ marginBottom: 0 }}>📝 Event Log &amp; Milestones</h2>
+        {!readOnly && <button type="button" className="btn btn-primary btn-md" onClick={openAdd}>+ Add Entry</button>}
       </div>
 
       {/* Add/Edit Form */}
@@ -256,13 +263,13 @@ export default function MaintenanceLog({ entries = [], onAdd, onUpdate, onDelete
               <label className="form-label">Linked Task</label>
               <select className="form-select" value={form.taskId} onChange={e => setField('taskId', e.target.value)}>
                 <option value="">None</option>
-                {tasks.filter(t => !tasks.some(c => c.parentId === t.id)).map(t => (
+                {leafTasks.map(t => (
                   <option key={t.id} value={t.id}>{t.name}</option>
                 ))}
               </select>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div className="form-row">
               <div className="form-group">
                 <label className="form-label">Date of Repair</label>
                 <input type="date" className="form-input" value={form.dateOfRepair} onChange={e => setField('dateOfRepair', e.target.value)} />
@@ -295,20 +302,44 @@ export default function MaintenanceLog({ entries = [], onAdd, onUpdate, onDelete
             </div>
 
             <div className="modal-actions">
-              <button type="button" className="btn btn--secondary" onClick={handleCancel}>Cancel</button>
-              <button type="submit" className="btn btn--primary">{editId ? 'Save Changes' : 'Add Entry'}</button>
+              <button type="button" className="btn btn-ghost btn-md" onClick={handleCancel}>Cancel</button>
+              <button type="submit" className="btn btn-primary btn-md">{editId ? 'Save Changes' : 'Add Entry'}</button>
             </div>
           </form>
         </div>
       )}
 
       {/* Empty state */}
-      {sections.length === 0 && (
-        <div className="empty-state glass-panel fade-in-up">
-          <div className="empty-state__icon">🔧</div>
-          <div className="empty-state__text">No event entries yet</div>
-          <div className="empty-state__subtext">Add your first entry to start tracking repairs, installations, and milestones.</div>
-        </div>
+      {sections.length === 0 && !showForm && (
+        <EmptyState
+          icon="📝"
+          title="No event entries yet"
+          purpose="Record repairs, equipment installations, inspections, and project milestones organized by area."
+          primaryAction={!readOnly ? { label: '+ Add Event Entry', onClick: openAdd } : null}
+          templates={
+            !readOnly
+              ? EVENT_LOG_TEMPLATES.map((tpl) => ({
+                  label: tpl.label,
+                  onClick: () => {
+                    setForm({
+                      ...EMPTY_ENTRY,
+                      ...tpl.data,
+                      dateOfRepair: today(),
+                      dateWhenFixed: today(),
+                      newInstallationDate: tpl.data.newInstallation ? today() : '',
+                    });
+                    setEditId(null);
+                    setShowForm(true);
+                  },
+                }))
+              : []
+          }
+          samplePreview={
+            <div className="empty-sample-preview">
+              <span><strong>Tip:</strong> Completed tasks marked as Milestone or Hardware also appear here automatically.</span>
+            </div>
+          }
+        />
       )}
 
       {/* Section Cards */}
@@ -358,8 +389,8 @@ export default function MaintenanceLog({ entries = [], onAdd, onUpdate, onDelete
                             {!m.isDerived ? (
                               !readOnly && (
                                 <>
-                                  <button className="btn btn--ghost btn--sm" style={{ padding: '2px 6px' }} onClick={() => openEdit(m)}>✏️</button>
-                                  <button className="btn btn--danger btn--sm" style={{ padding: '2px 6px' }} onClick={() => handleDelete(m.id)}>🗑️</button>
+                                  <button type="button" className="btn-icon" onClick={() => openEdit(m)} title="Edit entry">✏️</button>
+                                  <button type="button" className="btn-icon danger" onClick={() => handleDelete(m.id)} title="Delete entry">🗑️</button>
                                 </>
                               )
                             ) : (
@@ -393,8 +424,8 @@ export default function MaintenanceLog({ entries = [], onAdd, onUpdate, onDelete
                             {!r.isDerived ? (
                               !readOnly && (
                                 <>
-                                  <button className="btn btn--ghost btn--sm" style={{ padding: '2px 6px' }} onClick={() => openEdit(r)}>✏️</button>
-                                  <button className="btn btn--danger btn--sm" style={{ padding: '2px 6px' }} onClick={() => handleDelete(r.id)}>🗑️</button>
+                                  <button type="button" className="btn-icon" onClick={() => openEdit(r)} title="Edit entry">✏️</button>
+                                  <button type="button" className="btn-icon danger" onClick={() => handleDelete(r.id)} title="Delete entry">🗑️</button>
                                 </>
                               )
                             ) : (

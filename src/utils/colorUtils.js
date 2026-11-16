@@ -2,42 +2,47 @@
    Color Utilities — Project management software
    ═══════════════════════════════════════════════════════════════ */
 
-import { isBeforeTarget } from './dateUtils.js';
+import { isBeforeTarget, isoToDate, getTodayUTC } from './dateUtils.js';
 
 /**
  * Return the CSS class name for a task row based on its status.
- *  - 'row-late'      → if the task is past its target finish and not done
- *  - 'row-due-soon'  → if the task is due within 3 days and not done
- *  - 'row-completed' → if the task is finished
- *  - 'row-default'   → otherwise
+ *  - 'row-completed'     → if the task is finished
+ *  - 'row-border-red'    → if the task is past its target finish and not done
+ *  - 'row-border-yellow' → if due soon within threshold
+ *  - 'row-border-green'  → if in progress and not late
+ *  - 'row-default'       → otherwise
  */
-export function getRowClass(task) {
+export function getRowClass(task, options = {}) {
   if (!task) return 'row-default';
 
   if (task.status === 'Completed' || task.percentComplete === 100 || task.dateFinished) {
     return 'row-completed';
   }
 
-  // Calculate days remaining
+  const { highlightOverdue = true, dueSoonDays = 3 } = options;
+  const inProgressDays = Math.max(1, Math.min(dueSoonDays, dueSoonDays - 2 || 1));
+  const notStartedDays = Math.max(1, dueSoonDays - 1);
+
+  // Calculate days remaining using UTC calendar date parsing
   let daysRemaining = null;
   if (task.targetDateFinish) {
-    const target = new Date(task.targetDateFinish);
-    const now = new Date();
-    const todayUTC = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-    daysRemaining = (target.getTime() - todayUTC) / 86400000;
+    const target = isoToDate(task.targetDateFinish);
+    if (target) {
+      daysRemaining = (target.getTime() - getTodayUTC()) / 86400000;
+    }
   }
 
-  const isOverdue = daysRemaining !== null && daysRemaining < 0;
-  const inProgress = task.status === 'In Progress' || task.percentComplete > 0;
+  const isOverdue = highlightOverdue && daysRemaining !== null && daysRemaining < 0;
+  const inProgress = task.status === 'In Progress' || (task.percentComplete || 0) > 0;
 
   // RED MEANS LATE whether started or not
   if (isOverdue) {
     return 'row-border-red';
   }
 
-  // YELLOW MEANS IN PROGRESS WITHIN 1 day of finish target OR NOT STARTED and within 2 days of target completion
+  // YELLOW MEANS IN PROGRESS WITHIN threshold OR NOT STARTED within threshold
   if (daysRemaining !== null) {
-    if ((inProgress && daysRemaining <= 1) || (!inProgress && daysRemaining <= 2)) {
+    if ((inProgress && daysRemaining <= inProgressDays) || (!inProgress && daysRemaining <= notStartedDays)) {
       return 'row-border-yellow';
     }
   }
@@ -70,7 +75,8 @@ export function getDateCellClass(actualDate, targetDate) {
  * Color ramps from red (0%) → amber (50%) → green (100%).
  */
 export function getPercentGradient(percent) {
-  const p = Math.max(0, Math.min(100, percent || 0));
+  const num = Number(percent);
+  const p = Math.max(0, Math.min(100, Number.isFinite(num) ? num : 0));
 
   let r, g, b;
 

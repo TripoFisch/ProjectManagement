@@ -9,11 +9,13 @@ import TaskRow from './TaskRow.jsx';
 import TaskEditModal from './TaskEditModal.jsx';
 import CreateTaskModal from './CreateTaskModal.jsx';
 import ConfirmDialog from './ConfirmDialog.jsx';
+import EmptyState from './EmptyState.jsx';
 
 export default function TaskTable({
   tasks,
   vendors = [],
   owners = [],
+  settings = null,
   onTaskUpdate,
   onTaskDelete,
   onTaskCreate,
@@ -21,9 +23,12 @@ export default function TaskTable({
   onTasksRefresh,
   onVendorCreate,
   onOwnerCreate,
+  onLoadStarterTemplate,
   focusedSectionId,
   focusedTaskId,
   vendorTaskDefaults,
+  externalCreateType,
+  onClearExternalCreate,
   onClearFocus,
   forceCollapseSections = false,
   forceExpandAll = false,
@@ -42,6 +47,7 @@ export default function TaskTable({
     } catch(e) {}
     return new Set();
   });
+  const [searchQuery, setSearchQuery] = useState('');
   const [editingTask, setEditingTask] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [dragState, setDragState] = useState({ dragId: null, overId: null });
@@ -53,8 +59,32 @@ export default function TaskTable({
 
 
 
-  /* ── Visibility Filter (collapse) ──────────────────────── */
+  /* ── Visibility Filter (collapse + search) ─────────────── */
   const visibleRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const matchingIds = new Set();
+      const byId = new Map(flatList.map((r) => [r.id, r]));
+      for (const row of flatList) {
+        const matches =
+          (row.name && row.name.toLowerCase().includes(q)) ||
+          (row.notes && row.notes.toLowerCase().includes(q)) ||
+          (row.dependency && row.dependency.toLowerCase().includes(q)) ||
+          (row.status && row.status.toLowerCase().includes(q));
+        if (matches) {
+          matchingIds.add(row.id);
+          let pid = row.parentId;
+          const seen = new Set();
+          while (pid && byId.has(pid) && !seen.has(pid)) {
+            seen.add(pid);
+            matchingIds.add(pid);
+            pid = byId.get(pid).parentId;
+          }
+        }
+      }
+      return flatList.filter((row) => matchingIds.has(row.id));
+    }
+
     let activeCollapsedIds = collapsedIds;
     if (forceExpandAll) {
       activeCollapsedIds = new Set();
@@ -76,7 +106,7 @@ export default function TaskTable({
       }
       return true;
     });
-  }, [flatList, collapsedIds, forceExpandAll, forceCollapseSections, tasks]);
+  }, [flatList, collapsedIds, forceExpandAll, forceCollapseSections, tasks, searchQuery]);
 
   /* ── Routing / Focus Effect ─────────────────────────────── */
   React.useEffect(() => {
@@ -121,6 +151,17 @@ export default function TaskTable({
       setCreateModal({ defaultType: 'task', defaultParentId: null, prefill: vendorTaskDefaults });
     }
   }, [vendorTaskDefaults]);
+
+  /* ── Global Keyboard Shortcut Create Trigger (C / N) ───────── */
+  React.useEffect(() => {
+    if (externalCreateType) {
+      setCreateModal({
+        defaultType: externalCreateType === 'section' ? 'section' : 'task',
+        defaultParentId: null,
+      });
+      onClearExternalCreate?.();
+    }
+  }, [externalCreateType, onClearExternalCreate]);
 
   /* ── Handlers ───────────────────────────────────────────── */
   const handleToggleExpand = useCallback((id) => {
@@ -473,18 +514,24 @@ export default function TaskTable({
       <div>
         <div className="table-toolbar">
           <h2 className="table-title">Project Tasks</h2>
-          <div className="table-toolbar-actions">
-            <button className="btn btn-primary btn-sm" onClick={handleAddTask}>
-              + Add Task
-            </button>
-          </div>
         </div>
-        <div className="empty-state glass-panel">
-          <span className="empty-state-icon">📋</span>
-          <p className="empty-state-text">
-            No tasks yet. Click &quot;Add Task&quot; to get started, or import from an Excel file.
-          </p>
-        </div>
+        <EmptyState
+          icon="📋"
+          title="Build your project schedule"
+          purpose="Organize your work into sections, dependent tasks, target dates, and percent-complete progress."
+          primaryAction={!readOnly ? { label: '+ Add Task', onClick: handleAddTask } : null}
+          secondaryAction={!readOnly ? { label: '§ Add Section', onClick: handleAddSection } : null}
+          templates={
+            !readOnly && onLoadStarterTemplate
+              ? [{ label: '✨ Load Sample Renovation Plan', onClick: onLoadStarterTemplate }]
+              : []
+          }
+          samplePreview={
+            <div className="empty-sample-preview">
+              <span><strong>Example structure:</strong> § 1. Planning &amp; Permits → Site inspection (5d) → Submit permit packet (7d)</span>
+            </div>
+          }
+        />
       </div>
     );
   }
@@ -493,13 +540,35 @@ export default function TaskTable({
     <div>
       <div className="table-toolbar">
         <h2 className="table-title">Project Tasks</h2>
+        <div className="search-bar tracker-search-bar">
+          <span className="search-icon" aria-hidden="true">🔍</span>
+          <input
+            id="global-search-input"
+            type="text"
+            className="form-input"
+            placeholder="Filter tasks… (Press /)"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Filter tasks"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="search-clear-btn"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear filter"
+            >
+              ✕
+            </button>
+          )}
+        </div>
         <div className="toolbar-primary-actions">
           {!readOnly && (
             <>
-              <button className="btn btn-secondary btn-md" onClick={handleAddSection} title="Add a new section header">
+              <button type="button" className="btn btn-secondary btn-md" onClick={handleAddSection} title="Add a new section header (Shortcut: N)">
                 § Add Section
               </button>
-              <button className="btn btn-primary btn-md" onClick={handleAddTask}>
+              <button type="button" className="btn btn-primary btn-md" onClick={handleAddTask} title="Add a new task (Shortcut: C)">
                 + Add Task
               </button>
             </>
@@ -507,14 +576,22 @@ export default function TaskTable({
         </div>
       </div>
 
+      {visibleRows.length === 0 ? (
+        <EmptyState
+          icon="🔍"
+          title="No tasks match your filter"
+          purpose={`No tasks matched "${searchQuery}". Clear the search filter to view all ${tasks.length} items.`}
+          primaryAction={{ label: 'Clear Filter', onClick: () => setSearchQuery('') }}
+        />
+      ) : (
       <div className="task-table-container">
         <table className="task-table">
           <thead>
             <tr>
               <th style={{ width: 70, textAlign: 'center' }}>
                 <div style={{ display: 'flex', gap: '4px', justifyContent: 'center' }}>
-                  <button title="Expand All" onClick={handleExpandAll} style={{ background: 'none', border: 'none', cursor: 'pointer', opacity: 0.6, fontSize: '1.2em', padding: '0 4px' }}>⏬</button>
-                  <button title="Collapse All" onClick={handleCollapseAll} style={{ background: 'none', border: 'none', cursor: 'pointer', opacity: 0.6, fontSize: '1.2em', padding: '0 4px' }}>⏫</button>
+                  <button type="button" title="Expand All" onClick={handleExpandAll} className="btn-icon" style={{ width: 26, height: 26 }}>⏬</button>
+                  <button type="button" title="Collapse All" onClick={handleCollapseAll} className="btn-icon" style={{ width: 26, height: 26 }}>⏫</button>
                 </div>
               </th>
               <th>Task Name</th>
@@ -546,6 +623,7 @@ export default function TaskTable({
                 onShowMaintenancePrompt={onShowMaintenancePrompt}
                 allTasks={tasks}
                 owners={owners}
+                settings={settings}
                 dragState={dragState}
                 onDragStart={handleDragStart}
                 onDragOver={handleDragOver}
@@ -560,7 +638,8 @@ export default function TaskTable({
             ))}
           </tbody>
         </table>
-        </div>
+      </div>
+      )}
 
       {/* Create Task/Section Modal */}
       {createModal && (
@@ -570,6 +649,8 @@ export default function TaskTable({
           defaultType={createModal.defaultType}
           defaultParentId={createModal.defaultParentId}
           prefill={createModal.prefill || null}
+          defaultStatus={settings?.defaultTaskStatus || 'Not Started'}
+          defaultDurationDays={settings?.defaultDurationDays ?? ''}
           onSave={handleCreateSave}
           onClose={() => setCreateModal(null)}
         />

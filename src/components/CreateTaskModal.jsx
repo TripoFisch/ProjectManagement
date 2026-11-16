@@ -16,6 +16,8 @@ export default function CreateTaskModal({
   defaultParentId = null,
   prefill = null,   // { name, vendorId, notes } from vendor CRM
   owners = [],
+  defaultStatus = 'Not Started',
+  defaultDurationDays = '',
 }) {
   const [tab, setTab] = useState(defaultType === 'section' ? 'section' : 'task');
   const [form, setForm] = useState({
@@ -24,8 +26,8 @@ export default function CreateTaskModal({
     parentId: defaultParentId || '',
     targetDateStart: '',
     targetDateFinish: '',
-    duration: '',
-    status: 'Not Started',
+    duration: defaultDurationDays,
+    status: defaultStatus || 'Not Started',
     percentComplete: 0,
     vendorId: prefill?.vendorId || '',
     ownerId: '3fbda0f6-bca4-407b-a647-fda9e6ce777d',

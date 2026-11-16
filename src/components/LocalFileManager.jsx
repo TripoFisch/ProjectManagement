@@ -5,14 +5,14 @@ import {
   saveAsLocalProjectFile,
   exportBackupDownload,
   importBackupFromFile,
-  subscribeFileStatus
+  subscribeFileStatus,
 } from '../api/client.js';
 
 export default function LocalFileManager({ onDataReload }) {
   const [fileStatus, setFileStatus] = useState({
     hasActiveFile: false,
     fileName: 'Browser Storage (IndexedDB)',
-    supportsFSA: false
+    supportsFSA: false,
   });
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState(null);
@@ -25,14 +25,12 @@ export default function LocalFileManager({ onDataReload }) {
       setFileStatus(status);
     });
 
-    // PWA install prompt handler
     const handleBeforeInstall = (e) => {
       e.preventDefault();
       setInstallPrompt(e);
     };
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
 
-    // Close menu on outside click
     const handleOutsideClick = (e) => {
       if (menuRef.current && !menuRef.current.contains(e.target)) {
         setIsMenuOpen(false);
@@ -127,7 +125,7 @@ export default function LocalFileManager({ onDataReload }) {
   };
 
   return (
-    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem' }} ref={menuRef}>
+    <div className="file-manager" ref={menuRef}>
       <input
         type="file"
         ref={fileInputRef}
@@ -136,70 +134,38 @@ export default function LocalFileManager({ onDataReload }) {
         onChange={handleImportBackup}
       />
 
-      {fileStatus.saveError && <span role="alert" style={{color:"#fca5a5",fontSize:12}}>{fileStatus.saveError}</span>}
-      {/* Storage Indicator Button */}
+      {fileStatus.saveError && (
+        <span role="alert" className="file-manager-error">{fileStatus.saveError}</span>
+      )}
+
       <button
         type="button"
-        onClick={() => setIsMenuOpen(!isMenuOpen)}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.4rem',
-          background: fileStatus.hasActiveFile ? 'rgba(16, 185, 129, 0.15)' : 'rgba(99, 102, 241, 0.15)',
-          border: `1px solid ${fileStatus.hasActiveFile ? '#10b981' : '#6366f1'}`,
-          color: 'var(--text-primary, #f8fafc)',
-          borderRadius: '6px',
-          padding: '0.35rem 0.65rem',
-          fontSize: '0.8rem',
-          fontWeight: 600,
-          cursor: 'pointer'
-        }}
+        onClick={() => setIsMenuOpen((prev) => !prev)}
+        className={`btn-storage-trigger ${fileStatus.hasActiveFile ? 'is-linked' : ''}`}
         title="Manage local file storage, backups, and app installation"
+        aria-expanded={isMenuOpen}
       >
-        <span>{fileStatus.hasActiveFile ? '📂' : '💾'}</span>
-        <span style={{ maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {fileStatus.fileName}
-        </span>
-        <span style={{ fontSize: '0.65rem', opacity: 0.7 }}>▼</span>
+        <span aria-hidden="true">{fileStatus.hasActiveFile ? '📂' : '💾'}</span>
+        <span className="btn-storage-name">{fileStatus.fileName}</span>
+        <span className="btn-storage-caret" aria-hidden="true">▼</span>
       </button>
 
       {fileStatus.hasActiveFile && (
         <button
           type="button"
           onClick={handleQuickSave}
-          style={{
-            background: 'var(--bg-tertiary, #334155)',
-            border: '1px solid var(--border-color, #475569)',
-            color: '#fff',
-            borderRadius: '6px',
-            padding: '0.35rem 0.55rem',
-            fontSize: '0.8rem',
-            cursor: 'pointer'
-          }}
+          className="btn btn-ghost btn-sm"
           title="Save changes to active local file"
         >
           💾 Save
         </button>
       )}
 
-      {/* PWA Install Button */}
       {installPrompt && (
         <button
           type="button"
           onClick={handleInstallPWA}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.3rem',
-            background: 'linear-gradient(135deg, #10b981, #059669)',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '6px',
-            padding: '0.35rem 0.65rem',
-            fontSize: '0.8rem',
-            fontWeight: 700,
-            cursor: 'pointer'
-          }}
+          className="btn btn-primary btn-sm"
           title="Install Bigfin Squid where supported by your browser"
         >
           📲 Install App
@@ -207,85 +173,48 @@ export default function LocalFileManager({ onDataReload }) {
       )}
 
       {statusMessage && (
-        <span style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: 600 }}>
+        <span className="file-manager-status" role="status">
           ✓ {statusMessage}
         </span>
       )}
 
-      {/* Dropdown Menu */}
       {isMenuOpen && (
-        <div
-          style={{
-            position: 'absolute',
-            top: '115%',
-            right: 0,
-            width: '260px',
-            backgroundColor: '#1e293b',
-            border: '1px solid #334155',
-            borderRadius: '8px',
-            boxShadow: '0 10px 25px rgba(0,0,0,0.5)',
-            zIndex: 9999,
-            display: 'flex',
-            flexDirection: 'column',
-            padding: '0.4rem',
-            gap: '0.25rem'
-          }}
-        >
-          <div style={{ padding: '0.4rem 0.6rem', fontSize: '0.7rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>
-            Local File System
-          </div>
+        <div className="storage-dropdown-menu" role="menu">
+          <div className="storage-dropdown-heading">Local File System</div>
 
-          <button
-            type="button"
-            onClick={handleOpenLocalFile}
-            style={menuItemStyle}
-          >
+          <button type="button" onClick={handleOpenLocalFile} className="storage-dropdown-item" role="menuitem">
             <span>📂</span>
-            <div style={{ textAlign: 'left' }}>
+            <div>
               <div>Open Local Project File</div>
-              <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Load .json from your hard drive</div>
+              <div className="storage-dropdown-sub">Load .json from your hard drive</div>
             </div>
           </button>
 
-          <button
-            type="button"
-            onClick={handleSaveAs}
-            style={menuItemStyle}
-          >
+          <button type="button" onClick={handleSaveAs} className="storage-dropdown-item" role="menuitem">
             <span>💾</span>
-            <div style={{ textAlign: 'left' }}>
+            <div>
               <div>Save As Local File…</div>
-              <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Save & link to a file on your disk</div>
+              <div className="storage-dropdown-sub">Save &amp; link to a file on your disk</div>
             </div>
           </button>
 
-          <div style={{ height: '1px', background: '#334155', margin: '0.3rem 0' }} />
+          <div className="storage-dropdown-divider" />
 
-          <div style={{ padding: '0.4rem 0.6rem', fontSize: '0.7rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>
-            Backups & Portability
-          </div>
+          <div className="storage-dropdown-heading">Backups &amp; Portability</div>
 
-          <button
-            type="button"
-            onClick={handleExportBackup}
-            style={menuItemStyle}
-          >
+          <button type="button" onClick={handleExportBackup} className="storage-dropdown-item" role="menuitem">
             <span>⬇️</span>
-            <div style={{ textAlign: 'left' }}>
+            <div>
               <div>Export Backup File (.json)</div>
-              <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Download complete backup</div>
+              <div className="storage-dropdown-sub">Download complete backup</div>
             </div>
           </button>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            style={menuItemStyle}
-          >
+          <button type="button" onClick={() => fileInputRef.current?.click()} className="storage-dropdown-item" role="menuitem">
             <span>⬆️</span>
-            <div style={{ textAlign: 'left' }}>
+            <div>
               <div>Restore from Backup (.json)</div>
-              <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Restore project from backup</div>
+              <div className="storage-dropdown-sub">Restore project from backup</div>
             </div>
           </button>
         </div>
@@ -293,22 +222,3 @@ export default function LocalFileManager({ onDataReload }) {
     </div>
   );
 }
-
-const menuItemStyle = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: '0.6rem',
-  background: 'none',
-  border: 'none',
-  color: '#f8fafc',
-  padding: '0.5rem 0.6rem',
-  borderRadius: '4px',
-  cursor: 'pointer',
-  fontSize: '0.8rem',
-  textAlign: 'left',
-  width: '100%',
-  transition: 'background 0.15s',
-  ':hover': {
-    backgroundColor: '#334155'
-  }
-};

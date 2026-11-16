@@ -4,6 +4,8 @@
 
 import React, { useState } from 'react';
 import OwnerDetail from './OwnerDetail.jsx';
+import EmptyState from './EmptyState.jsx';
+import { OWNER_SAMPLE } from '../utils/starterTemplates.js';
 import { createOwner, updateOwner, deleteOwner, fetchOwners } from '../api/client.js';
 
 export default function OwnerPanel({ owners = [], onOwnersChange, tasks = [], onFocusTask }) {
@@ -75,7 +77,7 @@ export default function OwnerPanel({ owners = [], onOwnersChange, tasks = [], on
       <div className="vendor-panel-header">
         <h2 className="vendor-panel-title">👤 Owners</h2>
         <div className="vendor-panel-controls">
-          <button className="btn btn-primary btn-sm" onClick={() => setShowAddForm(p => !p)}>
+          <button type="button" className="btn btn-primary btn-md" onClick={() => setShowAddForm(p => !p)}>
             + Add Owner
           </button>
         </div>
@@ -125,11 +127,26 @@ export default function OwnerPanel({ owners = [], onOwnersChange, tasks = [], on
 
       {/* Empty state */}
       {sorted.length === 0 && !showAddForm && (
-        <div className="vendor-empty">
-          <div style={{ fontSize: '2.5em', marginBottom: '0.5rem' }}>👤</div>
-          <div>No owners yet.</div>
-          <div style={{ fontSize: '0.85em', opacity: 0.6, marginTop: '0.25rem' }}>Click "+ Add Owner" to add people.</div>
-        </div>
+        <EmptyState
+          icon="👤"
+          title="No owners or stakeholders yet"
+          purpose="Add the homeowners, project leads, or family members responsible for tracking and approving tasks."
+          primaryAction={{ label: '+ Add Owner', onClick: () => setShowAddForm(true) }}
+          templates={[
+            {
+              label: '✨ Prefill Sample Owner',
+              onClick: () => {
+                setNewForm({ ...OWNER_SAMPLE });
+                setShowAddForm(true);
+              },
+            },
+          ]}
+          samplePreview={
+            <div className="empty-sample-preview">
+              <span><strong>Tip:</strong> Once added, owners appear in Dashboard progress rings and Daily Tasks grouping.</span>
+            </div>
+          }
+        />
       )}
 
       {/* Owner list */}

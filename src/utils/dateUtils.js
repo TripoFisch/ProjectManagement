@@ -2,6 +2,16 @@
    Date Utilities — Project management software
    ═══════════════════════════════════════════════════════════════ */
 
+const MS_PER_DAY = 86400000;
+
+/**
+ * Return today's UTC midnight timestamp (ms) using local calendar date.
+ */
+export function getTodayUTC() {
+  const now = new Date();
+  return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
 /**
  * Convert an Excel serial date number to an ISO date string (YYYY-MM-DD).
  * Excel epoch is Jan 0, 1900 (serial 1 = Jan 1, 1900).
@@ -16,8 +26,7 @@ export function excelSerialToISO(serial) {
   const adjusted = num > 60 ? num - 1 : num;
   // Excel serial 1 = Jan 1, 1900.  JS Date epoch: Jan 1, 1970.
   // Days between 1900-01-01 and 1970-01-01 = 25567
-  const msPerDay = 86400000;
-  const date = new Date((adjusted - 1) * msPerDay - 25567 * msPerDay);
+  const date = new Date((adjusted - 1) * MS_PER_DAY - 25567 * MS_PER_DAY);
 
   const y = date.getUTCFullYear();
   const m = String(date.getUTCMonth() + 1).padStart(2, '0');
@@ -27,11 +36,16 @@ export function excelSerialToISO(serial) {
 
 /**
  * Parse an ISO string (YYYY-MM-DD) to a Date object (UTC midnight).
+ * Returns null for empty or invalid date strings.
  */
 export function isoToDate(isoStr) {
-  if (!isoStr) return null;
-  const [y, m, d] = isoStr.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
+  if (!isoStr || typeof isoStr !== 'string') return null;
+  const parts = isoStr.split('-');
+  if (parts.length !== 3) return null;
+  const [y, m, d] = parts.map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return isNaN(date.getTime()) ? null : date;
 }
 
 /**
@@ -40,7 +54,7 @@ export function isoToDate(isoStr) {
 export function formatDate(isoStr) {
   if (!isoStr) return '—';
   const date = isoToDate(isoStr);
-  if (!date || isNaN(date.getTime())) return '—';
+  if (!date) return '—';
 
   const months = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -54,13 +68,11 @@ export function formatDate(isoStr) {
  * targetDateFinish is in the past AND dateFinished is null/empty.
  */
 export function isLate(targetDateFinish, dateFinished) {
-  if (!targetDateFinish) return false;
-  if (dateFinished) return false;
+  if (!targetDateFinish || dateFinished) return false;
 
   const target = isoToDate(targetDateFinish);
-  const now = new Date();
-  const todayUTC = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  return target.getTime() < todayUTC;
+  if (!target) return false;
+  return target.getTime() < getTodayUTC();
 }
 
 /**
@@ -68,16 +80,13 @@ export function isLate(targetDateFinish, dateFinished) {
  * AND the task is not yet finished.
  */
 export function isDueSoon(targetDateFinish, dateFinished, days = 3) {
-  if (!targetDateFinish) return false;
-  if (dateFinished) return false;
+  if (!targetDateFinish || dateFinished) return false;
 
   const target = isoToDate(targetDateFinish);
-  const now = new Date();
-  const todayUTC = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  const diff = target.getTime() - todayUTC;
-  const msPerDay = 86400000;
+  if (!target) return false;
+  const diff = target.getTime() - getTodayUTC();
 
-  return diff >= 0 && diff <= days * msPerDay;
+  return diff >= 0 && diff <= days * MS_PER_DAY;
 }
 
 /**
@@ -87,6 +96,7 @@ export function isBeforeTarget(actualDate, targetDate) {
   if (!actualDate || !targetDate) return false;
   const actual = isoToDate(actualDate);
   const target = isoToDate(targetDate);
+  if (!actual || !target) return false;
   return actual.getTime() < target.getTime();
 }
 
@@ -97,8 +107,8 @@ export function daysBetween(dateA, dateB) {
   if (!dateA || !dateB) return 0;
   const a = isoToDate(dateA);
   const b = isoToDate(dateB);
-  const msPerDay = 86400000;
-  return Math.round(Math.abs(a.getTime() - b.getTime()) / msPerDay);
+  if (!a || !b) return 0;
+  return Math.round(Math.abs(a.getTime() - b.getTime()) / MS_PER_DAY);
 }
 
 /**
@@ -119,11 +129,9 @@ export function today() {
 export function daysOverdue(task) {
   if (!task || !task.targetDateFinish || task.dateFinished) return 0;
   const target = isoToDate(task.targetDateFinish);
-  const now = new Date();
-  const todayUTC = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  const diff = todayUTC - target.getTime();
-  const msPerDay = 86400000;
-  return diff > 0 ? Math.floor(diff / msPerDay) : 0;
+  if (!target) return 0;
+  const diff = getTodayUTC() - target.getTime();
+  return diff > 0 ? Math.floor(diff / MS_PER_DAY) : 0;
 }
 
 /**
@@ -146,8 +154,9 @@ export function durationDays(task) {
  */
 export function addDaysToISO(isoStr, days) {
   if (!isoStr) return '';
-  const [y, m, d] = isoStr.split('-').map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
+  if (!days) return isoStr;
+  const date = isoToDate(isoStr);
+  if (!date) return isoStr;
   date.setUTCDate(date.getUTCDate() + days);
   const yOut = date.getUTCFullYear();
   const mOut = String(date.getUTCMonth() + 1).padStart(2, '0');

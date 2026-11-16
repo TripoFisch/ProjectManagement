@@ -32,14 +32,16 @@ function addDaysToISO(isoStr, days) {
   return `${yOut}-${mOut}-${dOut}`;
 }
 
-async function cascadeDates(taskId, deltaDays, client) {
+async function cascadeDates(taskId, deltaDays, client, visited = new Set([taskId])) {
   if (deltaDays === 0) return;
   const successorsRes = await client.query('SELECT id, target_date_start, target_date_finish FROM tasks WHERE depends_on_task_id = $1', [taskId]);
   for (const succ of successorsRes.rows) {
+    if (visited.has(succ.id)) continue;
+    visited.add(succ.id);
     let newStart = succ.target_date_start ? addDaysToISO(succ.target_date_start.toISOString().split('T')[0], deltaDays) : null;
     let newFinish = succ.target_date_finish ? addDaysToISO(succ.target_date_finish.toISOString().split('T')[0], deltaDays) : null;
     await client.query('UPDATE tasks SET target_date_start = $1, target_date_finish = $2 WHERE id = $3', [newStart, newFinish, succ.id]);
-    await cascadeDates(succ.id, deltaDays, client);
+    await cascadeDates(succ.id, deltaDays, client, visited);
   }
 }
 

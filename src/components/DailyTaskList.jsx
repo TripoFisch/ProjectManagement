@@ -1,9 +1,11 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { today, formatDate, isLate } from '../utils/dateUtils.js';
+import { getLeafTasks } from '../utils/treeUtils.js';
 import { updateTask } from '../api/client.js';
 import TaskEditModal from './TaskEditModal.jsx';
+import EmptyState from './EmptyState.jsx';
 
-export default function DailyTaskList({ tasks = [], owners = [], onTaskUpdate, onShowMaintenancePrompt }) {
+export default function DailyTaskList({ tasks = [], owners = [], onTaskUpdate, onShowMaintenancePrompt, onNavigateTracker }) {
   const todayStr = today();
   const [editingTask, setEditingTask] = useState(null);
 
@@ -30,19 +32,19 @@ export default function DailyTaskList({ tasks = [], owners = [], onTaskUpdate, o
     });
   };
 
-  /* Leaf tasks only */
-  const leafTasks = useMemo(
-    () => tasks.filter((t) => !tasks.some((c) => c.parentId === t.id)),
-    [tasks]
-  );
+  /* Leaf tasks only in O(N) */
+  const leafTasks = useMemo(() => getLeafTasks(tasks), [tasks]);
 
-  /* Helper to check if a task is blocked */
+  const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  const ownerById = useMemo(() => new Map((owners || []).map((o) => [o.id, o])), [owners]);
+
+  /* Helper to check if a task is blocked in O(1) */
   const getBlocker = useCallback((task) => {
     if (!task.dependsOnTaskId) return null;
-    const dep = tasks.find((t) => t.id === task.dependsOnTaskId);
+    const dep = taskById.get(task.dependsOnTaskId);
     if (!dep || dep.status === 'Completed' || dep.dateFinished) return null;
     return dep;
-  }, [tasks]);
+  }, [taskById]);
 
   /* Grouping Logic */
   const ownerGroups = useMemo(() => {
@@ -60,8 +62,8 @@ export default function DailyTaskList({ tasks = [], owners = [], onTaskUpdate, o
       if (t.status === 'Completed' || t.dateFinished) continue;
       
       let ownerName = 'Unassigned';
-      if (t.ownerId && owners) {
-        const o = owners.find(owner => owner.id === t.ownerId);
+      if (t.ownerId) {
+        const o = ownerById.get(t.ownerId);
         if (o && o.name) ownerName = o.name;
       }
       
@@ -121,7 +123,7 @@ export default function DailyTaskList({ tasks = [], owners = [], onTaskUpdate, o
     }
 
     return result.filter(g => g.inProgress.length > 0 || g.notStarted.length > 0);
-  }, [leafTasks, owners, getBlocker]);
+  }, [leafTasks, ownerById, getBlocker]);
 
 
   const handleRowClick = (task) => {
@@ -146,18 +148,28 @@ export default function DailyTaskList({ tasks = [], owners = [], onTaskUpdate, o
 
   if (ownerGroups.length === 0) {
     return (
-      <div style={{ width: '100%', maxWidth: '1400px', margin: '0 auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+      <div className="daily-page">
+        <div className="daily-page-header">
           <div>
-            <h2 className="section-title" style={{ marginBottom: '0.25rem' }}>📋 Action Items</h2>
+            <h2 className="section-title" style={{ marginBottom: '0.25rem' }}>🗓️ Action Items</h2>
             <p className="section-subtitle" style={{ margin: 0 }}>{formatDate(todayStr)}</p>
           </div>
         </div>
-        <div className="empty-state glass-panel fade-in-up">
-           <div className="empty-state__icon">🎉</div>
-           <div className="empty-state__text">All caught up!</div>
-           <div className="empty-state__subtext">No pending tasks found.</div>
-        </div>
+        <EmptyState
+          icon="🎉"
+          title="All caught up for today"
+          purpose="Daily Tasks groups your active In Progress and Not Started tasks by owner so everyone knows what to tackle next."
+          primaryAction={
+            onNavigateTracker
+              ? { label: 'Add or Assign Tasks in Tracker', onClick: onNavigateTracker }
+              : null
+          }
+          samplePreview={
+            <div className="empty-sample-preview">
+              <span><strong>How it works:</strong> Any unfinished task in Project Tracker automatically appears here under its owner.</span>
+            </div>
+          }
+        />
       </div>
     );
   }
@@ -231,7 +243,7 @@ export default function DailyTaskList({ tasks = [], owners = [], onTaskUpdate, o
         </div>
         
         {!isCollapsed && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '0.5rem', paddingLeft: '0.5rem' }}>
+          <div className="daily-task-grid">
             {tasksArr.map(renderTask)}
           </div>
         )}
