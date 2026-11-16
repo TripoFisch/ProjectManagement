@@ -2,6 +2,50 @@
    Tree Utilities — Project management software
    ═══════════════════════════════════════════════════════════════ */
 
+import { isLate } from './dateUtils.js';
+
+const childrenMapCache = new WeakMap();
+
+/**
+ * Build a Map<parentId, Task[]> from a flat array of tasks in O(N).
+ * Caches by array reference (+ length sanity check) for O(1) repeated lookups during renders.
+ */
+export function buildChildrenMap(allTasks) {
+  if (!Array.isArray(allTasks) || allTasks.length === 0) return new Map();
+
+  const cached = childrenMapCache.get(allTasks);
+  if (cached && cached.len === allTasks.length) {
+    return cached.map;
+  }
+
+  const map = new Map();
+  for (const t of allTasks) {
+    if (t.parentId) {
+      let arr = map.get(t.parentId);
+      if (!arr) {
+        arr = [];
+        map.set(t.parentId, arr);
+      }
+      arr.push(t);
+    }
+  }
+
+  childrenMapCache.set(allTasks, { len: allTasks.length, map });
+  return map;
+}
+
+/**
+ * Return all leaf tasks (tasks with no children) in O(N) time.
+ */
+export function getLeafTasks(allTasks) {
+  if (!Array.isArray(allTasks) || allTasks.length === 0) return [];
+  const parentIds = new Set();
+  for (const t of allTasks) {
+    if (t.parentId) parentIds.add(t.parentId);
+  }
+  return allTasks.filter((t) => !parentIds.has(t.id));
+}
+
 /**
  * Build a nested tree from a flat array of tasks.
  * Each task should have `id` and `parentId` (null for top-level).
@@ -108,53 +152,54 @@ export function applyDependencyDepths(flatTasks) {
 }
 
 /**
- * Get all descendant IDs for a given task ID.
+ * Get all descendant IDs for a given task ID in O(N) with cycle protection.
  */
 export function getDescendantIds(taskId, flatTasks) {
+  if (!taskId || !Array.isArray(flatTasks) || flatTasks.length === 0) return [];
+  const childrenMap = buildChildrenMap(flatTasks);
   const descendants = [];
-  const directChildren = flatTasks.filter((t) => t.parentId === taskId);
+  const visited = new Set([taskId]);
 
-  for (const child of directChildren) {
-    descendants.push(child.id);
-    descendants.push(...getDescendantIds(child.id, flatTasks));
-  }
+  const walk = (parentId) => {
+    const children = childrenMap.get(parentId) || [];
+    for (const child of children) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      descendants.push(child.id);
+      walk(child.id);
+    }
+  };
 
+  walk(taskId);
   return descendants;
 }
 
 /**
  * Collect all leaf descendants (tasks with no children) under a given parentId.
- * Accepts a pre-built childrenMap for O(N) performance.
+ * Uses a shared accumulator and cycle guard for O(N) traversal.
  */
-function getAllLeafDescendants(parentId, childrenMap) {
+export function getAllLeafDescendants(parentId, childrenMap, out = [], visited = new Set()) {
   const directChildren = childrenMap.get(parentId) || [];
-  if (directChildren.length === 0) return [];
-  let leaves = [];
   for (const child of directChildren) {
-    const grandchildren = childrenMap.get(child.id) || [];
-    if (grandchildren.length === 0) {
-      leaves.push(child); // It's a leaf
+    if (visited.has(child.id)) continue;
+    visited.add(child.id);
+    const grandchildren = childrenMap.get(child.id);
+    if (!grandchildren || grandchildren.length === 0) {
+      out.push(child);
     } else {
-      leaves = leaves.concat(getAllLeafDescendants(child.id, childrenMap));
+      getAllLeafDescendants(child.id, childrenMap, out, visited);
     }
   }
-  return leaves;
+  return out;
 }
 
 /**
  * Calculate rollup stats for a parent/section from ALL descendant leaf tasks.
  * Returns { percentComplete, status, totalChildren, completedChildren, lateChildren }.
- * Uses a pre-built childrenMap for O(N) leaf traversal.
+ * Uses cached childrenMap for O(1) amortized / O(N) total traversal across all rows.
  */
 export function calculateRollup(parentTask, allTasks) {
-  // Build a children index once per call — O(N) total instead of O(N) per filter call
-  const childrenMap = new Map();
-  for (const t of allTasks) {
-    if (t.parentId) {
-      if (!childrenMap.has(t.parentId)) childrenMap.set(t.parentId, []);
-      childrenMap.get(t.parentId).push(t);
-    }
-  }
+  const childrenMap = buildChildrenMap(allTasks);
 
   const directChildren = childrenMap.get(parentTask.id) || [];
   if (directChildren.length === 0) {
@@ -174,19 +219,19 @@ export function calculateRollup(parentTask, allTasks) {
   ).length;
 
   // For percentComplete, use all leaf descendants for accurate rollup
-  const leaves = getAllLeafDescendants(parentTask.id, childrenMap);
+  const leaves = getAllLeafDescendants(parentTask.id, childrenMap, [], new Set([parentTask.id]));
   const totalLeaves = leaves.length || 1; // avoid div by zero
 
-  const now = new Date();
-  const lateChildren = leaves.filter((c) => {
-    if (c.dateFinished) return false;
-    if (!c.targetDateFinish) return false;
-    return new Date(c.targetDateFinish) < now;
-  }).length;
+  let lateChildren = 0;
+  let percentSum = 0;
+  for (const c of leaves) {
+    percentSum += c.percentComplete || 0;
+    if (c.status !== 'Completed' && isLate(c.targetDateFinish, c.dateFinished)) {
+      lateChildren++;
+    }
+  }
 
-  const percentComplete = Math.round(
-    leaves.reduce((sum, c) => sum + (c.percentComplete || 0), 0) / totalLeaves
-  );
+  const percentComplete = Math.round(percentSum / totalLeaves);
 
   let status;
   if (completedChildren === totalChildren && totalChildren > 0) {

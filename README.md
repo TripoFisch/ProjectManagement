@@ -2,7 +2,14 @@
 
 Live at https://projectmanager.11mosswood.us/ . The public app is browser-only, with empty initial data, IndexedDB storage, JSON backups and session-based local file linking where supported. It is an installable PWA; installation is browser/device dependent. No server compute or database is deployed.
 
-See [DEPLOYMENT.md](DEPLOYMENT.md). Use `npm ci`, `npm run test:web`, `npm run build`; only publish `dist/`. Export regular backups. The original server-based implementation remains below for separate use; its `/api` endpoints and database are not used by the public web edition.
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [docs/USER_MANUAL.md](docs/USER_MANUAL.md), [docs/TUTORIAL.md](docs/TUTORIAL.md), and [docs/architecture.md](docs/architecture.md). Use `npm ci`, `npm run test:web`, `npm run build`; only publish `dist/`. Export regular backups. The original server-based implementation remains below for separate use; its `/api` endpoints and database are not used by the public web edition.
+
+## Keyboard Navigation & Usability
+
+- **Command Palette (`Ctrl+K` / `Cmd+K`)**: Quickly search and jump across **Pages**, **Actions**, **Recent Items**, and **Project Tasks**.
+- **Keyboard Shortcuts Overlay (`?`)**: Press `?` (outside text inputs) to view and run the 10 most common action shortcuts (`C` Create Task, `N` Create Section, `/` Search, `D` Dashboard, `T` Tracker, `G` Gantt, `L` Daily Tasks, `M` Event Log, `E` Export JSON Backup, `R` Refresh Data).
+- **Workspace Settings (`S`)**: Configure workspace defaults, schedule due-soon warning windows, auto-cascading dates, and table row density with live change diffs and save confirmation.
+- **Responsive Design**: Full support for `360px` mobile (slide-in navigation drawer), `768px` tablet, `1024px`, and `1440px` desktop widths.
 
 # Project management software (v1.0.1)
 

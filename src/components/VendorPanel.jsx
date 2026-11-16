@@ -5,6 +5,8 @@
 import React, { useState } from 'react';
 import VendorDetail from './VendorDetail.jsx';
 import ConfirmDialog from './ConfirmDialog.jsx';
+import EmptyState from './EmptyState.jsx';
+import { VENDOR_SAMPLE } from '../utils/starterTemplates.js';
 import { createVendor, updateVendor, deleteVendor, fetchVendors } from '../api/client.js';
 
 export default function VendorPanel({
@@ -108,7 +110,7 @@ export default function VendorPanel({
             </button>
           </div>
           {!readOnly && (
-            <button className="btn btn-primary btn-sm" onClick={() => setShowAddForm(p => !p)}>
+            <button type="button" className="btn btn-primary btn-md" onClick={() => setShowAddForm(p => !p)}>
               + Add Vendor
             </button>
           )}
@@ -176,11 +178,30 @@ export default function VendorPanel({
 
       {/* Empty state */}
       {sorted.length === 0 && !showAddForm && (
-        <div className="vendor-empty">
-          <div style={{ fontSize: '2.5em', marginBottom: '0.5rem' }}>📇</div>
-          <div>No vendors yet.</div>
-          <div style={{ fontSize: '0.85em', opacity: 0.6, marginTop: '0.25rem' }}>Click "+ Add Vendor" to add your first contact.</div>
-        </div>
+        <EmptyState
+          icon="📇"
+          title="No vendors or contractors yet"
+          purpose="Keep contact info, account numbers, login links, and communication logs for subcontractors and suppliers in one place."
+          primaryAction={!readOnly ? { label: '+ Add Vendor', onClick: () => setShowAddForm(true) } : null}
+          templates={
+            !readOnly
+              ? [
+                  {
+                    label: '✨ Prefill Sample Contractor',
+                    onClick: () => {
+                      setNewForm({ ...VENDOR_SAMPLE, onlineAccess: '', username: '', password: '' });
+                      setShowAddForm(true);
+                    },
+                  },
+                ]
+              : []
+          }
+          samplePreview={
+            <div className="empty-sample-preview">
+              <span><strong>Example:</strong> Aloha Plumbing &amp; Mechanical · 808-555-0188 · Linked to plumbing &amp; HVAC tasks</span>
+            </div>
+          }
+        />
       )}
 
       {/* ── LIST VIEW ──────────────────────────────────────── */}

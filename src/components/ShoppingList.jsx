@@ -5,8 +5,9 @@
 
 import React, { useMemo, useState } from 'react';
 import ConfirmDialog from './ConfirmDialog.jsx';
+import EmptyState from './EmptyState.jsx';
 
-export default function ShoppingList({ tasks = [], onTaskUpdate, onTasksRefresh }) {
+export default function ShoppingList({ tasks = [], onTaskUpdate, onTasksRefresh, onNavigateTracker }) {
   const [confirmItem, setConfirmItem] = useState(null); // { task, supply }
 
   /* ── Build the shopping list ────────────────────────────── */
@@ -83,13 +84,21 @@ export default function ShoppingList({ tasks = [], onTaskUpdate, onTasksRefresh 
       </div>
 
       {listItems.length === 0 && (
-        <div className="shopping-list-empty">
-          <div style={{ fontSize: '2.5em', marginBottom: '0.5rem' }}>🛒</div>
-          <div>No supplies needed right now.</div>
-          <div style={{ fontSize: '0.85em', opacity: 0.6, marginTop: '0.25rem' }}>
-            Add supplies to tasks via the task's "Supplies" tab.
-          </div>
-        </div>
+        <EmptyState
+          icon="🛒"
+          title="Shopping list is empty"
+          purpose="Supplies and materials attached to unfinished tasks automatically roll up into this checklist for hardware store runs."
+          primaryAction={
+            onNavigateTracker
+              ? { label: 'Open Project Tracker to Add Supplies', onClick: onNavigateTracker }
+              : null
+          }
+          samplePreview={
+            <div className="empty-sample-preview">
+              <span><strong>How to add items:</strong> Click any task in Project Tracker → open the &ldquo;Supplies&rdquo; tab → add quantity &amp; estimated cost.</span>
+            </div>
+          }
+        />
       )}
 
       {grouped.map(({ task, supplies }) => (

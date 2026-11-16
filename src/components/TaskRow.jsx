@@ -31,6 +31,7 @@ export default function TaskRow({
   onOutdent,
   isFirstRow,
   readOnly = false,
+  settings = null,
 }) {
   const [editingName, setEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(task.name || '');
@@ -82,7 +83,10 @@ export default function TaskRow({
     dateFinished: rollup ? (rollup.percentComplete === 100 ? (task.dateFinished || '2099-01-01') : null) : task.dateFinished,
   };
 
-  const baseRowClass = getRowClass(displayTask);
+  const baseRowClass = getRowClass(displayTask, {
+    dueSoonDays: settings?.dueSoonDays ?? 3,
+    highlightOverdue: settings?.highlightOverdue ?? true,
+  });
   
   const rowClass = [
     baseRowClass,

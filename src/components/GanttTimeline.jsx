@@ -2,8 +2,10 @@
 import React, { useMemo, useRef } from 'react';
 import { buildTree, flattenTree, applyDependencyDepths } from '../utils/treeUtils.js';
 import { isoToDate } from '../utils/dateUtils.js';
+import EmptyState from './EmptyState.jsx';
 
 const ROW_HEIGHT = 28;
+const HEADER_HEIGHT = 40;
 const LABEL_WIDTH = 200;
 const DAY_WIDTH = 18;
 
@@ -13,7 +15,7 @@ function addDays(date, days) {
   return d;
 }
 
-export default function GanttTimeline({ tasks, onClose, onFocusTask, fullPage = false }) {
+export default function GanttTimeline({ tasks, onClose, onFocusTask, onNavigateTracker, fullPage = false }) {
   const containerRef = useRef(null);
 
   const flatList = useMemo(() => {
@@ -50,12 +52,28 @@ export default function GanttTimeline({ tasks, onClose, onFocusTask, fullPage = 
     return (
       <div className="gantt-timeline-panel">
         <div className="gantt-timeline-header">
-          <span className="gantt-timeline-title">Gantt Timeline</span>
+          <span className="gantt-timeline-title">📅 Gantt Timeline</span>
           {onClose && (
-            <button className="gantt-close-btn" onClick={onClose} title="Hide">✕</button>
+            <button type="button" className="gantt-close-btn" onClick={onClose} title="Hide">✕</button>
           )}
         </div>
-        <div className="gantt-timeline-empty">No tasks with dates to display.</div>
+        <div style={{ padding: '1rem' }}>
+          <EmptyState
+            icon="📅"
+            title="No scheduled dates to plot yet"
+            purpose="The Gantt Timeline visualizes target start/finish bars, actual progress, and today's marker across your project schedule."
+            primaryAction={
+              onNavigateTracker
+                ? { label: 'Add Dates in Project Tracker', onClick: onNavigateTracker }
+                : null
+            }
+            samplePreview={
+              <div className="empty-sample-preview">
+                <span><strong>Tip:</strong> Add a Target Start and Target Finish date to any task to render its Gantt bar.</span>
+              </div>
+            }
+          />
+        </div>
       </div>
     );
   }
@@ -118,7 +136,9 @@ export default function GanttTimeline({ tasks, onClose, onFocusTask, fullPage = 
       <div className="gantt-timeline-body" ref={containerRef} style={{ display: 'flex', overflow: 'auto', flex: 1, position: 'relative' }}>
         {/* Sticky label column */}
         <div className="gantt-labels" style={{ width: LABEL_WIDTH, minWidth: LABEL_WIDTH, position: 'sticky', left: 0, zIndex: 20, backgroundColor: 'var(--bg-panel)', borderRight: '1px solid rgba(255,255,255,0.1)' }}>
-          <div className="gantt-label-header" style={{ height: ROW_HEIGHT, position: 'sticky', top: 0, zIndex: 30, backgroundColor: 'var(--bg-panel)', borderBottom: '1px solid rgba(255,255,255,0.1)' }} />
+          <div className="gantt-label-header" style={{ height: HEADER_HEIGHT, position: 'sticky', top: 0, zIndex: 30, backgroundColor: 'var(--bg-panel)', borderBottom: '1px solid rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', paddingLeft: 10, fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            Task
+          </div>
           {plottable.map((t) => (
             <div
               key={t.id}
@@ -142,22 +162,26 @@ export default function GanttTimeline({ tasks, onClose, onFocusTask, fullPage = 
         {/* Scrollable SVG chart wrapper */}
         <div className="gantt-chart-scroll" style={{ minWidth: chartWidth, flex: 1 }}>
           {/* STICKY HEADER SVG (Dates and Labels) */}
-          <div className="gantt-chart-header" style={{ position: 'sticky', top: 0, zIndex: 10, height: ROW_HEIGHT, backgroundColor: 'var(--bg-panel)', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-            <svg width={chartWidth} height={ROW_HEIGHT} style={{ display: 'block' }}>
-              {weeks.map((w, i) => (
-                <text key={`w-${i}`} x={w.x + 4} y={ROW_HEIGHT - 6} fill="rgba(255,255,255,0.25)" fontSize={8} fontFamily="Inter,sans-serif">
-                  {w.label}
-                </text>
-              ))}
+          <div className="gantt-chart-header" style={{ position: 'sticky', top: 0, zIndex: 10, height: HEADER_HEIGHT, backgroundColor: 'var(--bg-panel)', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+            <svg width={chartWidth} height={HEADER_HEIGHT} style={{ display: 'block' }}>
               {months.map((m, i) => (
-                <text key={`m-${i}`} x={m.x + 4} y={ROW_HEIGHT - 16} fill="rgba(255,255,255,0.6)" fontSize={10} fontFamily="Inter,sans-serif" fontWeight={600}>
+                <text key={`m-${i}`} x={m.x + 4} y={13} fill="rgba(255,255,255,0.68)" fontSize={10} fontFamily="Inter,sans-serif" fontWeight={600}>
                   {m.label}
                 </text>
               ))}
-              {todayX >= 0 && todayX <= chartWidth && (
-                <text x={todayX + 3} y={ROW_HEIGHT - 6} fill="rgba(245,158,11,0.9)" fontSize={9} fontFamily="Inter,sans-serif">
-                  Today
+              {weeks.map((w, i) => (
+                <text key={`w-${i}`} x={w.x + 4} y={HEADER_HEIGHT - 6} fill="rgba(255,255,255,0.35)" fontSize={9} fontFamily="Inter,sans-serif">
+                  {w.label}
                 </text>
+              ))}
+              {todayX >= 0 && todayX <= chartWidth && (
+                <g>
+                  <line x1={todayX} y1={0} x2={todayX} y2={HEADER_HEIGHT} stroke="rgba(245,158,11,0.85)" strokeWidth={1.5} />
+                  <rect x={Math.max(2, todayX - 18)} y={2} width={38} height={14} rx={4} fill="#f59e0b" />
+                  <text x={Math.max(2, todayX - 18) + 19} y={12} textAnchor="middle" fill="#0f172a" fontSize={9} fontWeight={700} fontFamily="Inter,sans-serif">
+                    Today
+                  </text>
+                </g>
               )}
             </svg>
           </div>

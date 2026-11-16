@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { formatDate, durationDays } from '../utils/dateUtils.js';
+import EmptyState from './EmptyState.jsx';
 
-export default function CompletedView({ tasks = [] }) {
+export default function CompletedView({ tasks = [], onNavigateTracker }) {
   const [search, setSearch] = useState('');
   const [parentFilter, setParentFilter] = useState('all');
   const [sortKey, setSortKey] = useState('dateFinished');
@@ -13,12 +14,13 @@ export default function CompletedView({ tasks = [] }) {
     [tasks]
   );
 
-  /* Derive parent name lookup */
+  /* Derive parent name lookup in O(N) */
   const parentNameMap = useMemo(() => {
+    const byId = new Map(tasks.map((t) => [t.id, t]));
     const map = {};
     for (const t of tasks) {
       if (t.parentId) {
-        const parent = tasks.find((p) => p.id === t.parentId);
+        const parent = byId.get(t.parentId);
         if (parent) map[t.id] = parent.name;
       }
     }
@@ -106,21 +108,34 @@ export default function CompletedView({ tasks = [] }) {
 
       {/* Filters */}
       <div className="filters-bar">
-        <div className="search-bar" style={{ flex: 1, minWidth: 200 }}>
-          <span className="search-icon">🔍</span>
+        <div className="search-bar">
+          <span className="search-icon" aria-hidden="true">🔍</span>
           <input
+            id="global-search-input"
             type="text"
             className="form-input"
-            placeholder="Search by name or notes…"
+            placeholder="Search by name or notes… (Press /)"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search completed tasks"
           />
+          {search && (
+            <button
+              type="button"
+              className="search-clear-btn"
+              onClick={() => setSearch('')}
+              aria-label="Clear search"
+            >
+              ✕
+            </button>
+          )}
         </div>
 
         <select
-          className="form-select"
+          className="form-select filters-select"
           value={parentFilter}
           onChange={(e) => setParentFilter(e.target.value)}
+          aria-label="Filter by parent section"
         >
           <option value="all">All Categories</option>
           {parentNames.map((name) => (
@@ -131,13 +146,35 @@ export default function CompletedView({ tasks = [] }) {
 
       {/* Table */}
       {displayTasks.length === 0 ? (
-        <div className="empty-state glass-panel fade-in-up">
-          <div className="empty-state__icon">📭</div>
-          <div className="empty-state__text">No completed tasks found</div>
-          <div className="empty-state__subtext">Adjust your filters or start completing tasks!</div>
-        </div>
+        <EmptyState
+          icon={completedTasks.length === 0 ? '✅' : '🔍'}
+          title={completedTasks.length === 0 ? 'No completed tasks yet' : 'No matching completed tasks'}
+          purpose={
+            completedTasks.length === 0
+              ? 'This archive records finished tasks along with start/finish dates and actual durations.'
+              : 'No completed tasks match your current search or category filter.'
+          }
+          primaryAction={
+            completedTasks.length === 0
+              ? (onNavigateTracker ? { label: 'View Active Tasks in Tracker', onClick: onNavigateTracker } : null)
+              : {
+                  label: 'Clear Filters',
+                  onClick: () => {
+                    setSearch('');
+                    setParentFilter('all');
+                  },
+                }
+          }
+          samplePreview={
+            completedTasks.length === 0 ? (
+              <div className="empty-sample-preview">
+                <span><strong>Tip:</strong> Mark a task &ldquo;Completed&rdquo; or set 100% progress in Project Tracker to archive it here.</span>
+              </div>
+            ) : null
+          }
+        />
       ) : (
-        <div className="glass-panel" style={{ overflow: 'auto' }}>
+        <div className="glass-panel table-responsive-wrapper">
           <table className="data-table">
             <thead>
               <tr>

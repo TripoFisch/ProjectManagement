@@ -3,7 +3,7 @@
  */
 
 import { seedTasks, seedVendors, seedMaintenance, seedOwners } from './seedData.js';
-import { cascadeTaskDates, getDeltaDays } from './dateCascader.js';
+import { addDaysToISO, cascadeTaskDates, getDeltaDays } from './dateCascader.js';
 
 const DB_NAME = 'HawaiiPM_Database';
 const DB_VERSION = 1;
@@ -194,20 +194,32 @@ export async function dbUpdateTask(id, updates) {
   // Apply updates
   Object.assign(existing, updates);
 
-  // If start changed and there's a duration, adjust finish
+  // If start changed and there's a duration, adjust finish using UTC ISO math
   if (updates.targetDateStart && existing.duration && !updates.targetDateFinish) {
-    // Keep finish in lock-step
-    const d = new Date(existing.targetDateStart);
-    d.setDate(d.getDate() + (existing.duration || 1));
-    existing.targetDateFinish = d.toISOString().split('T')[0];
+    existing.targetDateFinish = addDaysToISO(existing.targetDateStart, existing.duration || 1);
   }
 
-  // Cascade dates to dependent tasks
-  if (deltaDays !== 0) {
-    cascadeTaskDates(taskMap, id, deltaDays);
+  // Cascade dates to dependent tasks (unless autoCascadeDates is disabled)
+  let autoCascade = true;
+  try {
+    const rawSettings = typeof localStorage !== 'undefined' ? localStorage.getItem('bigfin_settings_v1') : null;
+    if (rawSettings) {
+      const parsed = JSON.parse(rawSettings);
+      if (parsed && typeof parsed.autoCascadeDates === 'boolean') {
+        autoCascade = parsed.autoCascadeDates;
+      }
+    }
+  } catch (_) {}
+
+  const modifiedIds = new Set([id]);
+  if (autoCascade && deltaDays !== 0) {
+    const cascaded = cascadeTaskDates(taskMap, id, deltaDays);
+    for (const cid of cascaded) modifiedIds.add(cid);
   }
 
-  for (const task of Object.values(taskMap)) store.put(task);
+  for (const modId of modifiedIds) {
+    if (taskMap[modId]) store.put(taskMap[modId]);
+  }
   return taskMap[id];
  });
 }
