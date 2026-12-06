@@ -195,7 +195,7 @@ export default function Layout({
           <div className="storage-notice-bar">
             <span>
               Project data stays in this browser. Export JSON backups regularly; clearing browser storage removes local records.{' '}
-              <a href="/">TripoFisch</a>
+              <a href="/projectmanager/">Bigfin Squid</a> · <a href="/">TripoFisch</a>
             </span>
             {onDismissStorageNotice && (
               <button
