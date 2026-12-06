@@ -15,23 +15,32 @@
 
 import {
   dbAddVendorInteraction,
+  dbBulkPutCollection,
   dbBulkPutTasks,
   dbCreateMaintenance,
   dbCreateOwner,
   dbCreateTask,
   dbCreateVendor,
+  dbDeleteCollectionRecord,
   dbDeleteMeta,
   dbDeleteTask,
+  dbExportAllData,
   dbFetchMaintenance,
   dbFetchOwners,
   dbFetchTasks,
   dbFetchVendors,
+  dbGetCollectionRecord,
   dbGetMeta,
   dbImportAllData,
+  dbListCollection,
+  dbPutCollectionRecord,
+  dbReplaceCollection,
   dbSetMeta,
   dbUpdateOwner,
   dbUpdateTask,
   dbUpdateVendor,
+  getStorageDriver,
+  setStorageDriver,
 } from '../storage/db.js';
 import { triggerAutoSave } from '../storage/fileSystem.js';
 import { loadSettings } from '../utils/settingsStore.js';
@@ -256,7 +265,7 @@ export function createBigfinSquidApi({
       dbFetchOwners(),
       dbFetchMaintenance(),
       dbGetMeta(META_KEYS.SCALLOP_TAKEOFF, null),
-      dbGetMeta(META_KEYS.DISPATCH_FLEET, []),
+      dispatchApi.listTrucks(),
       dbGetMeta(META_KEYS.TUSKFISH_CONTEXT, null),
     ]);
     const snap = buildTuskFishProjectSnapshot({
@@ -662,28 +671,27 @@ export function createBigfinSquidApi({
   /* ── Multi-Truck Dispatch Namespace ──────────────────────── */
   const dispatchApi = {
     async listTrucks() {
-      const list = await dbGetMeta(META_KEYS.DISPATCH_FLEET, []);
-      return Array.isArray(list) ? list : [];
+      const rows = await dbListCollection('dispatch_trucks');
+      if (rows.length > 0) return rows;
+      const legacy = await dbGetMeta(META_KEYS.DISPATCH_FLEET, []);
+      return Array.isArray(legacy) ? legacy : [];
     },
     async saveTrucks(trucks = []) {
       const normalized = (Array.isArray(trucks) ? trucks : []).map((t, i) => normalizeTruck(t, i));
-      await dbSetMeta(META_KEYS.DISPATCH_FLEET, normalized);
+      await dbReplaceCollection('dispatch_trucks', normalized);
       await notifyUi('project-updated', { truckCount: normalized.length });
       return normalized;
     },
     async upsertTruck(truckData) {
       const fleet = await dispatchApi.listTrucks();
       const norm = normalizeTruck(truckData, fleet.length);
-      const idx = fleet.findIndex((t) => t.id === norm.id);
-      const next = idx >= 0 ? fleet.map((t, i) => (i === idx ? norm : t)) : [...fleet, norm];
-      await dbSetMeta(META_KEYS.DISPATCH_FLEET, next);
-      await notifyUi('project-updated', { truck: norm });
-      return norm;
+      const saved = await dbPutCollectionRecord('dispatch_trucks', norm);
+      await notifyUi('project-updated', { truck: saved });
+      return saved;
     },
     async removeTruck(truckId) {
-      const fleet = await dispatchApi.listTrucks();
-      const next = fleet.filter((t) => t.id !== truckId);
-      await dbSetMeta(META_KEYS.DISPATCH_FLEET, next);
+      await dbDeleteCollectionRecord('dispatch_trucks', truckId);
+      const next = await dispatchApi.listTrucks();
       await notifyUi('project-updated', { removedTruckId: truckId });
       return next;
     },
@@ -824,7 +832,7 @@ export function createBigfinSquidApi({
     async rainShift(options = {}) {
       const [tasks, visits] = await Promise.all([
         dbFetchTasks(),
-        dbGetMeta(META_KEYS.SERVICE_VISITS, []),
+        scheduleApi.listServiceVisits(),
       ]);
       const result = computeRainShift({
         tasks,
@@ -836,7 +844,7 @@ export function createBigfinSquidApi({
         await dbBulkPutTasks(result.shiftedTasks);
       }
       if (result.delayedVisitIds.length > 0) {
-        await dbSetMeta(META_KEYS.SERVICE_VISITS, result.shiftedVisits);
+        await dbReplaceCollection('service_visits', result.shiftedVisits);
       }
       if (result.shiftedTasks.length > 0 || result.delayedVisitIds.length > 0) {
         await notifyUi('schedule-changed', {
@@ -854,7 +862,7 @@ export function createBigfinSquidApi({
     async findRainSwaps(options = {}) {
       const [tasks, visits] = await Promise.all([
         dbFetchTasks(),
-        dbGetMeta(META_KEYS.SERVICE_VISITS, []),
+        scheduleApi.listServiceVisits(),
       ]);
       return findPolygonRainSwaps({
         tasks,
@@ -864,28 +872,27 @@ export function createBigfinSquidApi({
     },
 
     async listRecurringSchedules() {
-      const list = await dbGetMeta(META_KEYS.RECURRING_SCHEDULES, []);
-      return Array.isArray(list) ? list : [];
+      const rows = await dbListCollection('recurring_schedules');
+      if (rows.length > 0) return rows;
+      const legacy = await dbGetMeta(META_KEYS.RECURRING_SCHEDULES, []);
+      return Array.isArray(legacy) ? legacy : [];
     },
     async upsertRecurringSchedule(schedule) {
       if (!schedule || !schedule.id) throw new Error('RecurringSchedule requires an id');
-      const list = await scheduleApi.listRecurringSchedules();
-      const idx = list.findIndex((s) => s.id === schedule.id);
-      const next = idx >= 0 ? list.map((s, i) => (i === idx ? { ...s, ...schedule } : s)) : [...list, schedule];
-      await dbSetMeta(META_KEYS.RECURRING_SCHEDULES, next);
+      const saved = await dbPutCollectionRecord('recurring_schedules', schedule);
       await notifyUi('schedule-changed', { action: 'upsert-recurring', scheduleId: schedule.id });
-      return next[idx >= 0 ? idx : next.length - 1];
+      return saved;
     },
     async deleteRecurringSchedule(id) {
-      const list = await scheduleApi.listRecurringSchedules();
-      const next = list.filter((s) => s.id !== id);
-      await dbSetMeta(META_KEYS.RECURRING_SCHEDULES, next);
+      await dbDeleteCollectionRecord('recurring_schedules', id);
       await notifyUi('schedule-changed', { action: 'delete-recurring', scheduleId: id });
       return true;
     },
     async listServiceVisits() {
-      const list = await dbGetMeta(META_KEYS.SERVICE_VISITS, []);
-      return Array.isArray(list) ? list : [];
+      const rows = await dbListCollection('service_visits');
+      if (rows.length > 0) return rows;
+      const legacy = await dbGetMeta(META_KEYS.SERVICE_VISITS, []);
+      return Array.isArray(legacy) ? legacy : [];
     },
     async generateRecurringVisits({ rangeStartIso = today(), rangeEndIso, persist = true } = {}) {
       const [schedules, existingVisits] = await Promise.all([
@@ -895,7 +902,7 @@ export function createBigfinSquidApi({
       const endIso = rangeEndIso || rangeStartIso;
       const generated = generateRecurringVisits(schedules, rangeStartIso, endIso, existingVisits);
       if (persist && generated.length > 0) {
-        await dbSetMeta(META_KEYS.SERVICE_VISITS, [...existingVisits, ...generated]);
+        await dbBulkPutCollection('service_visits', generated);
         await notifyUi('schedule-changed', { action: 'generate-visits', count: generated.length });
       }
       return generated;
@@ -914,7 +921,7 @@ export function createBigfinSquidApi({
       ]);
       const created = triggerEventVisits({ schedules, eventCode, eventLabel, visitDate, existingVisits });
       if (created.length > 0) {
-        await dbSetMeta(META_KEYS.SERVICE_VISITS, [...existingVisits, ...created]);
+        await dbBulkPutCollection('service_visits', created);
       }
 
       let dispatchPlan = null;
@@ -964,6 +971,41 @@ export function createBigfinSquidApi({
     async findAvailableSlots(options = {}) {
       const [tasks, trucks] = await Promise.all([dbFetchTasks(), dispatchApi.listTrucks()]);
       return findAvailableScheduleSlots({ tasks, trucks, ...options });
+    },
+  };
+
+  /* ── Storage Driver & Native TuskFish Collections Namespace ─ */
+  const storageApi = {
+    getDriverKind() {
+      return getStorageDriver().kind || 'custom';
+    },
+    setDriver(customDriver) {
+      const active = setStorageDriver(customDriver);
+      return { kind: active.kind || 'custom' };
+    },
+    listCollection(collection) {
+      return dbListCollection(collection);
+    },
+    getCollectionRecord(collection, id) {
+      return dbGetCollectionRecord(collection, id);
+    },
+    async putCollectionRecord(collection, record) {
+      const saved = await dbPutCollectionRecord(collection, record);
+      await notifyUi('project-updated', { collection, id: saved.id });
+      return saved;
+    },
+    async deleteCollectionRecord(collection, id) {
+      const res = await dbDeleteCollectionRecord(collection, id);
+      await notifyUi('project-updated', { collection, deletedId: id });
+      return res;
+    },
+    exportArchive() {
+      return dbExportAllData();
+    },
+    async importArchive(bundle) {
+      await dbImportAllData(bundle);
+      await notifyUi('project-updated', { importedArchive: true });
+      return true;
     },
   };
 
@@ -1049,6 +1091,7 @@ export function createBigfinSquidApi({
     scallop: scallopApi,
     dispatch: dispatchApi,
     schedule: scheduleApi,
+    storage: storageApi,
     ui: uiApi,
   };
 
@@ -1065,6 +1108,7 @@ export function createBigfinSquidApi({
     'scallop',
     'dispatch',
     'schedule',
+    'storage',
     'ui',
   ]);
   const ALLOWED_ROOT_METHODS = new Set(['ping', 'getCapabilities', 'getProjectSnapshot', 'buildContractorScope']);

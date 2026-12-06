@@ -2,15 +2,24 @@ import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/react';
 import 'fake-indexeddb/auto';
-import { dbImportAllData, dbDeleteMeta } from '../storage/db.js';
-import { META_KEYS, BRIDGE_CHANNEL, SCHEMAS } from '../integrations/tuskfishContract.js';
+import { dbImportAllData, dbDeleteMeta, createMemoryRecordStore, resetStorageDriver } from '../storage/db.js';
+import { META_KEYS, BRIDGE_CHANNEL, SCHEMAS, isTrustedOrigin } from '../integrations/tuskfishContract.js';
 import { createBigfinSquidApi } from '../integrations/tuskfishApi.js';
 import { mountBigfinSquidBridge } from '../integrations/bridgeTransport.js';
 import { sequenceStopsForTruck } from '../integrations/dispatchEngine.js';
 import App from '../App.jsx';
 
 async function resetLocalStore() {
-  await dbImportAllData({ tasks: [], vendors: [], maintenance: [], owners: [] });
+  resetStorageDriver();
+  await dbImportAllData({
+    tasks: [],
+    vendors: [],
+    maintenance: [],
+    owners: [],
+    dispatch_trucks: [],
+    recurring_schedules: [],
+    service_visits: [],
+  });
   for (const key of Object.values(META_KEYS)) {
     await dbDeleteMeta(key);
   }
@@ -503,5 +512,83 @@ describe('TuskFish & Bay Scallop Programmatic Integration API', () => {
     expect(window.__BIGFIN_SQUID_API__.ping().ok).toBe(true);
     expect(container.textContent).not.toMatch(/tuskfish/i);
     unmount();
+  });
+
+  it('traps storage-driver swap, canonical TuskFish version:1 records, perpetual-archive + legacy backup compat, and *.tripofisch.com origins', async () => {
+    // 1. Origin readiness for tripofisch.com domain move
+    expect(isTrustedOrigin('https://projectmanager.tripofisch.com')).toBe(true);
+    expect(isTrustedOrigin('https://floorplan.tripofisch.com')).toBe(true);
+    expect(isTrustedOrigin('https://tuskfish.tripofisch.com')).toBe(true);
+    expect(isTrustedOrigin('https://untrusted.example.com')).toBe(false);
+
+    // 2. Swappable dumb RecordStore driver (simulates Electron tuskfish.db with zero format translation)
+    const api = createBigfinSquidApi();
+    const memDriver = createMemoryRecordStore();
+    try {
+      expect(api.storage.setDriver(memDriver).kind).toBe('memory');
+      expect(api.storage.getDriverKind()).toBe('memory');
+
+      const task = await api.tasks.create({ name: 'Kitchen Trim', trade: 'trim-carpentry' });
+      const vendor = await api.vendors.upsert({ company: 'Kona Trim Co', name: 'Sam' });
+      const truck = await api.dispatch.upsertTruck({ id: 'tr-1', name: 'Truck 1', skills: ['painting'] });
+      const sched = await api.schedule.upsertRecurringSchedule({
+        id: 'rs-1',
+        siteId: 'site-1',
+        customerId: 'c-1',
+        title: 'Monthly Inspection',
+        trade: 'handyman',
+        rrule: 'FREQ=MONTHLY;INTERVAL=1',
+        active: true,
+        nextDueDate: '2026-12-15',
+      });
+
+      // Every record carries TuskFish's universal envelope (version: 1, id, createdAt, updatedAt)
+      for (const rec of [task, vendor, truck, sched]) {
+        expect(rec.version).toBe(1);
+        expect(typeof rec.id).toBe('string');
+        expect(typeof rec.createdAt).toBe('string');
+        expect(typeof rec.updatedAt).toBe('string');
+      }
+
+      // Direct canonical collection reads (no translation layer!)
+      expect((await memDriver.list('tasks')).map((r) => r.id)).toContain(task.id);
+      expect((await memDriver.list('vendors')).map((r) => r.id)).toContain(vendor.id);
+      expect((await memDriver.list('dispatch_trucks')).map((r) => r.id)).toContain('tr-1');
+      expect((await memDriver.list('recurring_schedules')).map((r) => r.id)).toContain('rs-1');
+
+      // 3. Export produces TuskFish perpetual-archive v2 AND keeps top-level legacy keys
+      const exported = await api.storage.exportArchive();
+      expect(exported.format).toBe('tuskfish-perpetual-archive');
+      expect(exported.schemaVersion).toBe(2);
+      expect(exported.tables.dispatch_trucks).toHaveLength(1);
+      expect(exported.tables.recurring_schedules).toHaveLength(1);
+      expect(exported.tasks).toHaveLength(1);
+
+      // 4. Import a pure TuskFish archive (tables-only, no top-level task arrays)
+      const freshMem = createMemoryRecordStore();
+      api.storage.setDriver(freshMem);
+      await api.storage.importArchive({
+        format: 'tuskfish-perpetual-archive',
+        schemaVersion: 2,
+        tables: {
+          tasks: [{ version: 1, id: 'tf-t1', name: 'From TuskFish Archive' }],
+          vendors: [{ version: 1, id: 'tf-v1', company: 'Archive Vendor' }],
+          dispatch_trucks: [{ version: 1, id: 'tr-arch', name: 'Archive Truck' }],
+        },
+      });
+      expect((await api.tasks.list()).map((t) => t.id)).toEqual(['tf-t1']);
+      expect((await api.dispatch.listTrucks()).map((t) => t.id)).toEqual(['tr-arch']);
+
+      // 5. Legacy Bigfin Squid v1.0.1 backup (no format, no tables, no version field) still imports cleanly
+      await api.storage.importArchive({
+        version: '1.0.1',
+        tasks: [{ id: 'leg-1', name: 'Legacy Task' }],
+        vendors: [{ id: 'leg-v1', company: 'Legacy Co' }],
+      });
+      expect((await api.tasks.list()).map((t) => t.id)).toEqual(['leg-1']);
+      expect((await api.vendors.list()).map((v) => v.id)).toEqual(['leg-v1']);
+    } finally {
+      resetStorageDriver();
+    }
   });
 });

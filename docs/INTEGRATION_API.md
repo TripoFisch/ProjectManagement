@@ -22,6 +22,7 @@ Only trusted origins are accepted by default:
 - Current `window.location.origin`
 - `https://tuskfish.us`, `https://www.tuskfish.us`
 - `https://floorplan.11mosswood.us`, `https://projectmanager.11mosswood.us`
+- `https://floorplan.tripofisch.com`, `https://projectmanager.tripofisch.com`, `https://tuskfish.tripofisch.com`, and `https://*.tripofisch.com`
 - `https://tripofisch.com`, `https://www.tripofisch.com`
 - `http://localhost:*` and `http://127.0.0.1:*`
 - Additional origins configured programmatically via `window.__TUSKFISH_CONFIG__ = { allowedOrigins: [...], allowFileOrigin: true }`
@@ -94,6 +95,12 @@ Covers every scheduling flow in TuskFish:
 - `schedule.triggerEventDispatch({ eventCode, eventLabel?, visitDate?, dispatchAcrossFleet?, materializeAsTasks?, trucks? })` — weather/event triggers (e.g. `SNOW_2IN`, `FREEZE`, `STORM`) optionally fed straight into `dispatch.planMultiTruck`
 - `schedule.getCalendarRange({ startDate, endDate, crew?, holidayDates? })` → `tuskfish-schedule-calendar-v1`
 - `schedule.findAvailableSlots({ durationDays?, requiredSkills?, truckId?, crewMemberIds?, vendorId?, startAfter?, maxSearchDays?, maxSlots?, skipWeekends?, holidayDates? })`
+
+### Storage Driver & Native TuskFish Archive (`storage.*`)
+Bigfin Squid uses a dumb `RecordStore` persistence driver (`src/storage/recordStore.js`) with **zero data-format translation** — all records use TuskFish's universal `version: 1` / `createdAt` / `updatedAt` envelope and canonical collection names (`tasks`, `vendors`, `maintenance`, `owners`, `sites`, `work_orders`, `recurring_schedules`, `service_visits`, `day_zones`, `purchase_orders`, `dispatch_trucks`):
+- **Web default:** IndexedDB (`HawaiiPM_Database`)
+- **TuskFish Electron:** preload `window.__TUSKFISH_STORAGE_DRIVER__` or call `storage.setDriver(tuskfishSqliteDriver)` to point directly at `tuskfish.db`
+- Methods: `storage.getDriverKind()`, `storage.setDriver(driver)`, `storage.listCollection(name)`, `storage.getCollectionRecord(name, id)`, `storage.putCollectionRecord(name, record)`, `storage.deleteCollectionRecord(name, id)`, `storage.exportArchive()` (`tuskfish-perpetual-archive` v2 + legacy top-level arrays), `storage.importArchive(bundle)` (accepts both TuskFish archives and legacy Squid v1.0.x backups)
 
 ### Core Entities, Shopping & UI Sync
 - `tasks`: `list`, `get`, `create`, `update`, `delete`, `bulkUpsert`

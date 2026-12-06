@@ -35,6 +35,9 @@ export const DEFAULT_ALLOWED_ORIGINS = [
   'https://www.tuskfish.us',
   'https://floorplan.11mosswood.us',
   'https://projectmanager.11mosswood.us',
+  'https://floorplan.tripofisch.com',
+  'https://projectmanager.tripofisch.com',
+  'https://tuskfish.tripofisch.com',
   'https://tripofisch.com',
   'https://www.tripofisch.com',
 ];
@@ -192,6 +195,7 @@ export function isTrustedOrigin(origin) {
   }
 
   if (DEFAULT_ALLOWED_ORIGINS.includes(origin)) return true;
+  if (/^https:\/\/[a-z0-9-]+\.tripofisch\.com$/i.test(origin)) return true;
 
   if (Array.isArray(cfg?.allowedOrigins)) {
     for (const allowed of cfg.allowedOrigins) {

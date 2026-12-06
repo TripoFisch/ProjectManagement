@@ -1,131 +1,75 @@
 /**
- * IndexedDB Database for Hawaii PM (100% Client-Side Persistence)
+ * Canonical Local Persistence Layer for Bigfin Squid (TuskFish-native record format).
+ *
+ * Delegates all storage I/O to the dumb `RecordStore` driver (`src/storage/recordStore.js`):
+ *   - Web / PWA: IndexedDB (`HawaiiPM_Database`)
+ *   - TuskFish Electron: injected `tuskfish.db` SQLite driver (zero format translation)
+ *
+ * Every record uses TuskFish's universal envelope (`version: 1`, `id`, `createdAt`, `updatedAt`)
+ * while preserving 100% read/import compatibility with legacy Bigfin Squid v1.0.x backups.
  */
 
 import { seedTasks, seedVendors, seedMaintenance, seedOwners } from './seedData.js';
 import { addDaysToISO, cascadeTaskDates, getDeltaDays } from './dateCascader.js';
+import {
+  TUSKFISH_COLLECTIONS,
+  getStorageDriver,
+  setStorageDriver,
+  resetStorageDriver,
+  createIndexedDbRecordStore,
+  createMemoryRecordStore,
+} from './recordStore.js';
 
-const DB_NAME = 'HawaiiPM_Database';
-const DB_VERSION = 1;
+export {
+  TUSKFISH_COLLECTIONS,
+  getStorageDriver,
+  setStorageDriver,
+  resetStorageDriver,
+  createIndexedDbRecordStore,
+  createMemoryRecordStore,
+};
 
-let dbInstance = null;
-let opening = null;
+const CORE_STORES = ['tasks', 'vendors', 'maintenance', 'owners'];
+const EXTRA_TUSKFISH_STORES = [
+  'sites',
+  'work_orders',
+  'recurring_schedules',
+  'service_visits',
+  'day_zones',
+  'purchase_orders',
+  'dispatch_trucks',
+];
 
-export async function getDB() {
-  if (dbInstance) return dbInstance;
-
-  if (opening) return opening;
-  opening = new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-
-    request.onupgradeneeded = (event) => {
-      const db = event.target.result;
-
-      if (!db.objectStoreNames.contains('tasks')) {
-        db.createObjectStore('tasks', { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains('vendors')) {
-        db.createObjectStore('vendors', { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains('maintenance')) {
-        db.createObjectStore('maintenance', { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains('owners')) {
-        db.createObjectStore('owners', { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains('meta')) {
-        db.createObjectStore('meta', { keyPath: 'key' });
-      }
-    };
-
-    request.onsuccess = async (event) => {
-      dbInstance = event.target.result;
-      try { await ensureSeedData(dbInstance); resolve(dbInstance); }
-      catch(error) { dbInstance = null; opening = null; reject(error); }
-    };
-
-    request.onerror = (event) => {
-      opening = null;
-      console.error('IndexedDB open error:', event.target.error);
-      reject(event.target.error);
-    };
-  });
-  return opening;
-}
-
-/**
- * Seed initial data if the database is newly created
- */
-async function ensureSeedData(db) {
-  const tasks = await getAllFromStore(db, 'tasks');
-  if (tasks.length === 0 && seedTasks.length > 0) {
-    console.log('Seeding initial tasks, vendors, and owners into local IndexedDB...');
-    const tx = db.transaction(['tasks', 'vendors', 'maintenance', 'owners'], 'readwrite');
-    const taskStore = tx.objectStore('tasks');
-    seedTasks.forEach(t => taskStore.put(t));
-
-    const vendorStore = tx.objectStore('vendors');
-    seedVendors.forEach(v => vendorStore.put(v));
-
-    const maintStore = tx.objectStore('maintenance');
-    seedMaintenance.forEach(m => maintStore.put(m));
-
-    const ownerStore = tx.objectStore('owners');
-    seedOwners.forEach(o => ownerStore.put(o));
-
-    await new Promise((resolve,reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error || new Error('Storage transaction failed')); tx.onabort = () => reject(tx.error || new Error('Storage transaction aborted')); });
-  }
-}
-
-function getAllFromStore(db, storeName) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readonly');
-    const store = tx.objectStore(storeName);
-    const req = store.getAll();
+async function seedIfNeeded(db) {
+  if (seedTasks.length === 0) return;
+  const tasks = await new Promise((resolve, reject) => {
+    const tx = db.transaction('tasks', 'readonly');
+    const req = tx.objectStore('tasks').getAll();
     req.onsuccess = () => resolve(req.result || []);
     req.onerror = () => reject(req.error);
   });
+  if (tasks.length === 0) {
+    const tx = db.transaction(['tasks', 'vendors', 'maintenance', 'owners'], 'readwrite');
+    seedTasks.forEach((t) => tx.objectStore('tasks').put(t));
+    seedVendors.forEach((v) => tx.objectStore('vendors').put(v));
+    seedMaintenance.forEach((m) => tx.objectStore('maintenance').put(m));
+    seedOwners.forEach((o) => tx.objectStore('owners').put(o));
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error('Seed transaction failed'));
+      tx.onabort = () => reject(tx.error || new Error('Seed transaction aborted'));
+    });
+  }
 }
 
-function putInStore(db, storeName, item) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readwrite');
-    const store = tx.objectStore(storeName);
-    const req = store.put(item);
-    tx.oncomplete = () => resolve(item);
-    tx.onabort = () => reject(tx.error || new Error("Save aborted"));
-    req.onerror = () => reject(req.error);
-  });
+function driver() {
+  return getStorageDriver(seedIfNeeded);
 }
 
-function deleteFromStore(db, storeName, id) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readwrite');
-    const store = tx.objectStore(storeName);
-    const req = store.delete(id);
-    tx.oncomplete = () => resolve(true);
-    tx.onabort = () => reject(tx.error || new Error("Delete aborted"));
-    req.onerror = () => reject(req.error);
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Tasks API
-// ---------------------------------------------------------------------------
-
-export async function dbFetchTasks() {
-  const db = await getDB();
-  const tasks = await getAllFromStore(db, 'tasks');
-  // Sort by order ascending
-  return tasks.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-}
-
-export async function dbCreateTask(taskData) {
-  const db = await getDB();
+function normalizeTaskRecord(taskData, now = new Date().toISOString()) {
   const id = taskData.id || crypto.randomUUID();
-  const now = new Date().toISOString();
-
-  const newTask = {
+  return {
+    version: 1,
     id,
     parentId: taskData.parentId ?? null,
     order: taskData.order ?? 0,
@@ -134,10 +78,10 @@ export async function dbCreateTask(taskData) {
     dependency: taskData.dependency ?? '',
     dependsOnTaskId: taskData.dependsOnTaskId ?? null,
     notes: taskData.notes ?? '',
-    targetDateStart: taskData.targetDateStart ?? null,
-    targetDateFinish: taskData.targetDateFinish ?? null,
-    dateStarted: taskData.dateStarted ?? null,
-    dateFinished: taskData.dateFinished ?? null,
+    targetDateStart: taskData.targetDateStart ?? taskData.projectedStart ?? null,
+    targetDateFinish: taskData.targetDateFinish ?? taskData.projectedEnd ?? null,
+    dateStarted: taskData.dateStarted ?? taskData.actualStart ?? null,
+    dateFinished: taskData.dateFinished ?? taskData.actualEnd ?? null,
     duration: taskData.duration ?? 0,
     status: taskData.status ?? 'Not Started',
     delayed: Boolean(taskData.delayed),
@@ -156,174 +100,139 @@ export async function dbCreateTask(taskData) {
     ...(typeof taskData.estimatedCost === 'number' && Number.isFinite(taskData.estimatedCost)
       ? { estimatedCost: taskData.estimatedCost }
       : {}),
-    createdAt: taskData.createdAt || now
+    createdAt: taskData.createdAt || now,
+    updatedAt: now,
   };
+}
 
-  await putInStore(db, 'tasks', newTask);
+// ---------------------------------------------------------------------------
+// Tasks API
+// ---------------------------------------------------------------------------
+
+export async function dbFetchTasks() {
+  const tasks = await driver().list('tasks');
+  return tasks.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+}
+
+export async function dbCreateTask(taskData) {
+  const newTask = normalizeTaskRecord(taskData);
+  await driver().put('tasks', newTask);
   return newTask;
 }
 
 export async function dbBulkPutTasks(taskList) {
   if (!Array.isArray(taskList) || taskList.length === 0) return [];
-  const db = await getDB();
   const now = new Date().toISOString();
-  const normalized = taskList.map((taskData) => ({
-    id: taskData.id || crypto.randomUUID(),
-    parentId: taskData.parentId ?? null,
-    order: taskData.order ?? 0,
-    name: (taskData.name || '').trim(),
-    taskType: taskData.taskType ?? 'task',
-    dependency: taskData.dependency ?? '',
-    dependsOnTaskId: taskData.dependsOnTaskId ?? null,
-    notes: taskData.notes ?? '',
-    targetDateStart: taskData.targetDateStart ?? null,
-    targetDateFinish: taskData.targetDateFinish ?? null,
-    dateStarted: taskData.dateStarted ?? null,
-    dateFinished: taskData.dateFinished ?? null,
-    duration: taskData.duration ?? 0,
-    status: taskData.status ?? 'Not Started',
-    delayed: Boolean(taskData.delayed),
-    percentComplete: taskData.percentComplete ?? 0,
-    isMilestone: Boolean(taskData.isMilestone),
-    milestoneText: taskData.milestoneText ?? '',
-    isHardware: Boolean(taskData.isHardware),
-    hardwareText: taskData.hardwareText ?? '',
-    vendorId: taskData.vendorId ?? null,
-    ownerId: taskData.ownerId ?? null,
-    supplies: Array.isArray(taskData.supplies) ? taskData.supplies : [],
-    ...(taskData.trade ? { trade: String(taskData.trade) } : {}),
-    ...(taskData.externalRef ? { externalRef: String(taskData.externalRef) } : {}),
-    ...(taskData.scallopRef && typeof taskData.scallopRef === 'object' ? { scallopRef: taskData.scallopRef } : {}),
-    ...(taskData.tuskfish && typeof taskData.tuskfish === 'object' ? { tuskfish: taskData.tuskfish } : {}),
-    ...(typeof taskData.estimatedCost === 'number' && Number.isFinite(taskData.estimatedCost)
-      ? { estimatedCost: taskData.estimatedCost }
-      : {}),
-    createdAt: taskData.createdAt || now
-  }));
-
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction('tasks', 'readwrite');
-    const store = tx.objectStore('tasks');
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error || new Error('Bulk task save failed'));
-    tx.onabort = () => reject(tx.error || new Error('Bulk task save aborted'));
-    for (const item of normalized) {
-      store.put(item);
-    }
-  });
-
+  const normalized = taskList.map((t) => normalizeTaskRecord(t, now));
+  await driver().bulkPut('tasks', normalized);
   return normalized;
 }
 
 async function mutateTasks(change) {
- const db = await getDB();
- return new Promise((resolve,reject) => {
-  const tx = db.transaction('tasks','readwrite');
-  const store = tx.objectStore('tasks');
-  let result;
-  tx.oncomplete = () => resolve(result);
-  tx.onerror = () => reject(tx.error || new Error('Task transaction failed'));
-  tx.onabort = () => reject(tx.error || new Error('Task transaction aborted'));
-  const request = store.getAll();
-  request.onsuccess = () => {
-   try { result = change(request.result,store); }
-   catch(error) { tx.abort(); reject(error); }
-  };
- });
+  const d = driver();
+  if (typeof d.mutateCollection === 'function') {
+    return d.mutateCollection('tasks', change);
+  }
+  const tasks = await d.list('tasks');
+  const puts = [];
+  const deletes = [];
+  const result = change(tasks, {
+    put: (item) => puts.push(item),
+    delete: (id) => deletes.push(id),
+  });
+  if (puts.length > 0) await d.bulkPut('tasks', puts);
+  for (const id of deletes) await d.delete('tasks', id);
+  return result;
 }
 
 export async function dbUpdateTask(id, updates) {
- return mutateTasks((tasks,store) => {
-  const taskMap = {};
-  tasks.forEach(t => { taskMap[t.id] = { ...t }; });
+  return mutateTasks((tasks, store) => {
+    const taskMap = {};
+    tasks.forEach((t) => {
+      taskMap[t.id] = { ...t };
+    });
 
-  const existing = taskMap[id];
-  if (!existing) {
-    throw new Error(`Task ${id} not found`);
-  }
+    const existing = taskMap[id];
+    if (!existing) {
+      throw new Error(`Task ${id} not found`);
+    }
 
-  // Calculate deltaDays for date cascading if target dates changed
-  const oldStart = existing.targetDateStart;
-  const newStart = updates.targetDateStart !== undefined ? updates.targetDateStart : oldStart;
-  let deltaDays = 0;
-  if (updates.targetDateStart && updates.targetDateStart !== oldStart) {
-    deltaDays = getDeltaDays(oldStart, newStart);
-  }
+    const oldStart = existing.targetDateStart;
+    const newStart = updates.targetDateStart !== undefined ? updates.targetDateStart : oldStart;
+    let deltaDays = 0;
+    if (updates.targetDateStart && updates.targetDateStart !== oldStart) {
+      deltaDays = getDeltaDays(oldStart, newStart);
+    }
 
-  // Apply updates
-  Object.assign(existing, updates);
+    const now = new Date().toISOString();
+    Object.assign(existing, updates, { version: existing.version || 1, updatedAt: now });
 
-  // If start changed and there's a duration, adjust finish using UTC ISO math
-  if (updates.targetDateStart && existing.duration && !updates.targetDateFinish) {
-    existing.targetDateFinish = addDaysToISO(existing.targetDateStart, existing.duration || 1);
-  }
+    if (updates.targetDateStart && existing.duration && !updates.targetDateFinish) {
+      existing.targetDateFinish = addDaysToISO(existing.targetDateStart, existing.duration || 1);
+    }
 
-  // Cascade dates to dependent tasks (unless autoCascadeDates is disabled)
-  let autoCascade = true;
-  try {
-    const rawSettings = typeof localStorage !== 'undefined' ? localStorage.getItem('bigfin_settings_v1') : null;
-    if (rawSettings) {
-      const parsed = JSON.parse(rawSettings);
-      if (parsed && typeof parsed.autoCascadeDates === 'boolean') {
-        autoCascade = parsed.autoCascadeDates;
+    let autoCascade = true;
+    try {
+      const rawSettings = typeof localStorage !== 'undefined' ? localStorage.getItem('bigfin_settings_v1') : null;
+      if (rawSettings) {
+        const parsed = JSON.parse(rawSettings);
+        if (parsed && typeof parsed.autoCascadeDates === 'boolean') {
+          autoCascade = parsed.autoCascadeDates;
+        }
+      }
+    } catch (_) {}
+
+    const modifiedIds = new Set([id]);
+    if (autoCascade && deltaDays !== 0) {
+      const cascaded = cascadeTaskDates(taskMap, id, deltaDays);
+      for (const cid of cascaded) {
+        modifiedIds.add(cid);
+        if (taskMap[cid]) taskMap[cid].updatedAt = now;
       }
     }
-  } catch (_) {}
 
-  const modifiedIds = new Set([id]);
-  if (autoCascade && deltaDays !== 0) {
-    const cascaded = cascadeTaskDates(taskMap, id, deltaDays);
-    for (const cid of cascaded) modifiedIds.add(cid);
-  }
-
-  for (const modId of modifiedIds) {
-    if (taskMap[modId]) store.put(taskMap[modId]);
-  }
-  return taskMap[id];
- });
+    for (const modId of modifiedIds) {
+      if (taskMap[modId]) store.put(taskMap[modId]);
+    }
+    return taskMap[id];
+  });
 }
 
 export async function dbDeleteTask(id) {
- return mutateTasks((tasks,store) => {
-  const toDelete = new Set([id]);
+  return mutateTasks((tasks, store) => {
+    const toDelete = new Set([id]);
 
-  let added = true;
-  while (added) {
-    added = false;
-    for (const t of tasks) {
-      if (t.parentId && toDelete.has(t.parentId) && !toDelete.has(t.id)) {
-        toDelete.add(t.id);
-        added = true;
+    let added = true;
+    while (added) {
+      added = false;
+      for (const t of tasks) {
+        if (t.parentId && toDelete.has(t.parentId) && !toDelete.has(t.id)) {
+          toDelete.add(t.id);
+          added = true;
+        }
       }
     }
-  }
 
-  for (const taskId of toDelete) store.delete(taskId);
-  return true;
- });
+    for (const taskId of toDelete) store.delete(taskId);
+    return true;
+  });
 }
 
 export async function dbReorderTasks(orderings) {
-  const db = await getDB();
-  const tx = db.transaction('tasks', 'readwrite');
-  const store = tx.objectStore('tasks');
-
-  for (const item of orderings) {
-    const req = store.get(item.id);
-    req.onsuccess = () => {
-      if (req.result) {
-        const task = req.result;
+  return mutateTasks((tasks, store) => {
+    const byId = new Map(tasks.map((t) => [t.id, { ...t }]));
+    const now = new Date().toISOString();
+    for (const item of orderings) {
+      const task = byId.get(item.id);
+      if (task) {
         task.order = item.order;
-        if (item.parentId !== undefined) {
-          task.parentId = item.parentId;
-        }
+        if (item.parentId !== undefined) task.parentId = item.parentId;
+        task.updatedAt = now;
         store.put(task);
       }
-    };
-  }
-
-  await new Promise((resolve,reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error || new Error('Storage transaction failed')); tx.onabort = () => reject(tx.error || new Error('Storage transaction aborted')); });
-  return true;
+    }
+    return true;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -331,14 +240,14 @@ export async function dbReorderTasks(orderings) {
 // ---------------------------------------------------------------------------
 
 export async function dbFetchVendors() {
-  const db = await getDB();
-  return getAllFromStore(db, 'vendors');
+  return driver().list('vendors');
 }
 
 export async function dbCreateVendor(vendorData) {
-  const db = await getDB();
+  const now = new Date().toISOString();
   const id = vendorData.id || crypto.randomUUID();
   const newVendor = {
+    version: 1,
     id,
     name: vendorData.name || '',
     company: vendorData.company || '',
@@ -361,72 +270,67 @@ export async function dbCreateVendor(vendorData) {
     ...(typeof vendorData.verified === 'boolean' ? { verified: vendorData.verified } : {}),
     ...(vendorData.serviceArea ? { serviceArea: String(vendorData.serviceArea) } : {}),
     ...(vendorData.externalMeta && typeof vendorData.externalMeta === 'object' ? { externalMeta: vendorData.externalMeta } : {}),
-    createdAt: vendorData.createdAt || new Date().toISOString().split('T')[0]
+    createdAt: vendorData.createdAt || now,
+    updatedAt: now,
   };
 
-  await putInStore(db, 'vendors', newVendor);
+  await driver().put('vendors', newVendor);
   return newVendor;
 }
 
 export async function dbUpdateVendor(id, updates) {
-  const db = await getDB();
-  const vendors = await getAllFromStore(db, 'vendors');
-  const vendor = vendors.find(v => v.id === id);
+  const vendor = await driver().get('vendors', id);
   if (!vendor) throw new Error(`Vendor ${id} not found`);
 
-  Object.assign(vendor, updates);
-  await putInStore(db, 'vendors', vendor);
-  return vendor;
+  const updated = { ...vendor, ...updates, version: vendor.version || 1, updatedAt: new Date().toISOString() };
+  await driver().put('vendors', updated);
+  return updated;
 }
 
 export async function dbDeleteVendor(id) {
-  const db = await getDB();
-  return deleteFromStore(db, 'vendors', id);
+  return driver().delete('vendors', id);
 }
 
 export async function dbAddVendorInteraction(vendorId, interaction) {
-  const db = await getDB();
-  const vendors = await getAllFromStore(db, 'vendors');
-  const vendor = vendors.find(v => v.id === vendorId);
+  const vendor = await driver().get('vendors', vendorId);
   if (!vendor) throw new Error(`Vendor ${vendorId} not found`);
 
   const entry = {
     id: interaction.id || crypto.randomUUID(),
     date: interaction.date || new Date().toISOString().split('T')[0],
     type: interaction.type || 'phone',
-    notes: interaction.notes || ''
+    notes: interaction.notes || '',
   };
 
-  if (!Array.isArray(vendor.interactions)) {
-    vendor.interactions = [];
-  }
-  vendor.interactions.unshift(entry);
-  await putInStore(db, 'vendors', vendor);
+  const interactions = Array.isArray(vendor.interactions) ? [entry, ...vendor.interactions] : [entry];
+  await driver().put('vendors', { ...vendor, interactions, updatedAt: new Date().toISOString() });
   return entry;
 }
 
 export async function dbUpdateVendorInteraction(vendorId, interactionId, updates) {
-  const db = await getDB();
-  const vendors = await getAllFromStore(db, 'vendors');
-  const vendor = vendors.find(v => v.id === vendorId);
+  const vendor = await driver().get('vendors', vendorId);
   if (!vendor) throw new Error(`Vendor ${vendorId} not found`);
 
-  const item = (vendor.interactions || []).find(i => i.id === interactionId);
-  if (!item) throw new Error(`Interaction ${interactionId} not found`);
+  let updatedEntry = null;
+  const interactions = (vendor.interactions || []).map((i) => {
+    if (i.id === interactionId) {
+      updatedEntry = { ...i, ...updates };
+      return updatedEntry;
+    }
+    return i;
+  });
+  if (!updatedEntry) throw new Error(`Interaction ${interactionId} not found`);
 
-  Object.assign(item, updates);
-  await putInStore(db, 'vendors', vendor);
-  return item;
+  await driver().put('vendors', { ...vendor, interactions, updatedAt: new Date().toISOString() });
+  return updatedEntry;
 }
 
 export async function dbDeleteVendorInteraction(vendorId, interactionId) {
-  const db = await getDB();
-  const vendors = await getAllFromStore(db, 'vendors');
-  const vendor = vendors.find(v => v.id === vendorId);
+  const vendor = await driver().get('vendors', vendorId);
   if (!vendor) throw new Error(`Vendor ${vendorId} not found`);
 
-  vendor.interactions = (vendor.interactions || []).filter(i => i.id !== interactionId);
-  await putInStore(db, 'vendors', vendor);
+  const interactions = (vendor.interactions || []).filter((i) => i.id !== interactionId);
+  await driver().put('vendors', { ...vendor, interactions, updatedAt: new Date().toISOString() });
   return true;
 }
 
@@ -435,42 +339,40 @@ export async function dbDeleteVendorInteraction(vendorId, interactionId) {
 // ---------------------------------------------------------------------------
 
 export async function dbFetchMaintenance() {
-  const db = await getDB();
-  return getAllFromStore(db, 'maintenance');
+  return driver().list('maintenance');
 }
 
 export async function dbCreateMaintenance(entryData) {
-  const db = await getDB();
+  const now = new Date().toISOString();
   const id = entryData.id || crypto.randomUUID();
   const newEntry = {
+    version: 1,
     id,
-    date: entryData.date || new Date().toISOString().split('T')[0],
+    date: entryData.date || now.split('T')[0],
     type: entryData.type || 'maintenance',
     description: entryData.description || '',
     notes: entryData.notes || '',
     cost: entryData.cost || 0,
     performedBy: entryData.performedBy || '',
-    createdAt: new Date().toISOString()
+    createdAt: entryData.createdAt || now,
+    updatedAt: now,
   };
 
-  await putInStore(db, 'maintenance', newEntry);
+  await driver().put('maintenance', newEntry);
   return newEntry;
 }
 
 export async function dbUpdateMaintenance(id, updates) {
-  const db = await getDB();
-  const entries = await getAllFromStore(db, 'maintenance');
-  const entry = entries.find(e => e.id === id);
+  const entry = await driver().get('maintenance', id);
   if (!entry) throw new Error(`Maintenance entry ${id} not found`);
 
-  Object.assign(entry, updates);
-  await putInStore(db, 'maintenance', entry);
-  return entry;
+  const updated = { ...entry, ...updates, version: entry.version || 1, updatedAt: new Date().toISOString() };
+  await driver().put('maintenance', updated);
+  return updated;
 }
 
 export async function dbDeleteMaintenance(id) {
-  const db = await getDB();
-  return deleteFromStore(db, 'maintenance', id);
+  return driver().delete('maintenance', id);
 }
 
 // ---------------------------------------------------------------------------
@@ -478,149 +380,207 @@ export async function dbDeleteMaintenance(id) {
 // ---------------------------------------------------------------------------
 
 export async function dbFetchOwners() {
-  const db = await getDB();
-  return getAllFromStore(db, 'owners');
+  return driver().list('owners');
 }
 
 export async function dbCreateOwner(ownerData) {
-  const db = await getDB();
+  const now = new Date().toISOString();
   const id = ownerData.id || crypto.randomUUID();
   const newOwner = {
+    version: 1,
     id,
     name: ownerData.name || '',
     email: ownerData.email || '',
     phone: ownerData.phone || '',
     notes: ownerData.notes || '',
-    createdAt: new Date().toISOString().split('T')[0]
+    createdAt: ownerData.createdAt || now,
+    updatedAt: now,
   };
 
-  await putInStore(db, 'owners', newOwner);
+  await driver().put('owners', newOwner);
   return newOwner;
 }
 
 export async function dbUpdateOwner(id, updates) {
-  const db = await getDB();
-  const owners = await getAllFromStore(db, 'owners');
-  const owner = owners.find(o => o.id === id);
+  const owner = await driver().get('owners', id);
   if (!owner) throw new Error(`Owner ${id} not found`);
 
-  Object.assign(owner, updates);
-  await putInStore(db, 'owners', owner);
-  return owner;
+  const updated = { ...owner, ...updates, version: owner.version || 1, updatedAt: new Date().toISOString() };
+  await driver().put('owners', updated);
+  return updated;
 }
 
 export async function dbDeleteOwner(id) {
-  const db = await getDB();
-  return deleteFromStore(db, 'owners', id);
+  return driver().delete('owners', id);
 }
 
 // ---------------------------------------------------------------------------
-// Meta Store API (Integration state, linked Scallop takeoffs, dispatch fleet)
+// Native TuskFish Normalized Collections API (zero translation)
+// ---------------------------------------------------------------------------
+
+export async function dbListCollection(collection) {
+  return driver().list(collection);
+}
+
+export async function dbGetCollectionRecord(collection, id) {
+  return driver().get(collection, id);
+}
+
+export async function dbPutCollectionRecord(collection, record) {
+  if (!record || typeof record !== 'object') throw new Error(`Invalid record for ${collection}`);
+  const now = new Date().toISOString();
+  const stamped = {
+    version: record.version || 1,
+    ...record,
+    id: record.id || crypto.randomUUID(),
+    createdAt: record.createdAt || now,
+    updatedAt: now,
+  };
+  await driver().put(collection, stamped);
+  return stamped;
+}
+
+export async function dbBulkPutCollection(collection, records) {
+  if (!Array.isArray(records) || records.length === 0) return [];
+  const now = new Date().toISOString();
+  const stamped = records.map((record) => ({
+    version: record.version || 1,
+    ...record,
+    id: record.id || crypto.randomUUID(),
+    createdAt: record.createdAt || now,
+    updatedAt: now,
+  }));
+  await driver().bulkPut(collection, stamped);
+  return stamped;
+}
+
+export async function dbDeleteCollectionRecord(collection, id) {
+  return driver().delete(collection, id);
+}
+
+export async function dbReplaceCollection(collection, records = []) {
+  if (!Array.isArray(records)) throw new Error(`Invalid ${collection} list`);
+  const now = new Date().toISOString();
+  const stamped = records.map((record) => ({
+    version: record.version || 1,
+    ...record,
+    id: record.id || crypto.randomUUID(),
+    createdAt: record.createdAt || now,
+    updatedAt: now,
+  }));
+  await driver().replaceMany({ [collection]: stamped });
+  return stamped;
+}
+
+// ---------------------------------------------------------------------------
+// Meta / KV Store API
 // ---------------------------------------------------------------------------
 
 export async function dbGetMeta(key, defaultValue = null) {
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('meta', 'readonly');
-    const store = tx.objectStore('meta');
-    const req = store.get(key);
-    req.onsuccess = () => {
-      resolve(req.result ? req.result.value : defaultValue);
-    };
-    req.onerror = () => reject(req.error);
-  });
+  return driver().getKv(key, defaultValue);
 }
 
 export async function dbSetMeta(key, value) {
-  const db = await getDB();
-  const record = { key: String(key), value, updatedAt: new Date().toISOString() };
-  await putInStore(db, 'meta', record);
-  return value;
+  return driver().setKv(key, value);
 }
 
 export async function dbDeleteMeta(key) {
-  const db = await getDB();
-  return deleteFromStore(db, 'meta', String(key));
+  return driver().deleteKv(key);
 }
 
 export async function dbGetAllMeta() {
-  const db = await getDB();
-  const rows = await getAllFromStore(db, 'meta');
-  const out = {};
-  for (const row of rows) {
-    if (row && typeof row.key === 'string') {
-      out[row.key] = row.value;
-    }
-  }
-  return out;
+  return driver().getAllKv();
 }
 
 // ---------------------------------------------------------------------------
-// Full Project Export & Import (All Stores)
+// Full Project Export & Import (TuskFish Perpetual Archive + Legacy Squid Compat)
 // ---------------------------------------------------------------------------
 
 export async function dbExportAllData() {
-  const db = await getDB();
-  const [tasks, vendors, maintenance, owners, metaRows] = await Promise.all([
-    getAllFromStore(db, 'tasks'),
-    getAllFromStore(db, 'vendors'),
-    getAllFromStore(db, 'maintenance'),
-    getAllFromStore(db, 'owners'),
-    getAllFromStore(db, 'meta')
+  const d = driver();
+  const [tasks, vendors, maintenance, owners, meta] = await Promise.all([
+    d.list('tasks'),
+    d.list('vendors'),
+    d.list('maintenance'),
+    d.list('owners'),
+    d.getAllKv(),
   ]);
 
-  const meta = {};
-  for (const row of metaRows) {
-    if (row && typeof row.key === 'string') {
-      meta[row.key] = row.value;
-    }
+  const extraTables = {};
+  for (const tbl of EXTRA_TUSKFISH_STORES) {
+    const rows = await d.list(tbl);
+    if (rows.length > 0) extraTables[tbl] = rows;
   }
 
   return {
+    format: 'tuskfish-perpetual-archive',
+    schemaVersion: 2,
     version: '1.0.1',
     exportedAt: new Date().toISOString(),
+    // Top-level arrays kept for 100% legacy Bigfin Squid backup compatibility
     tasks,
     vendors,
     maintenance,
     owners,
-    ...(Object.keys(meta).length > 0 ? { meta } : {})
+    // Canonical TuskFish archive tables envelope
+    tables: {
+      tasks,
+      vendors,
+      maintenance,
+      owners,
+      ...extraTables,
+    },
+    ...(Object.keys(meta).length > 0 ? { meta } : {}),
   };
 }
 
+function validateRowList(key, list) {
+  if (!Array.isArray(list)) throw new Error(`Invalid ${key} list`);
+  const ids = new Set();
+  for (const row of list) {
+    if (!row || typeof row !== 'object' || typeof row.id !== 'string' || !row.id || ids.has(row.id)) {
+      throw new Error(`Invalid or duplicate ${key} id`);
+    }
+    ids.add(row.id);
+  }
+}
+
 export async function dbImportAllData(data) {
-  const stores = ['tasks', 'vendors', 'maintenance', 'owners'];
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid project file');
-  const included = stores.filter(key => Object.hasOwn(data, key));
-  const hasMeta = Object.hasOwn(data, 'meta') && data.meta && typeof data.meta === 'object' && !Array.isArray(data.meta);
-  if (!included.length && !hasMeta) throw new Error('No project records found');
-  for (const key of included) {
-    if (!Array.isArray(data[key])) throw new Error(`Invalid ${key} list`);
-    const ids = new Set();
-    for (const row of data[key]) {
-      if (!row || typeof row !== 'object' || typeof row.id !== 'string' || !row.id || ids.has(row.id)) throw new Error(`Invalid or duplicate ${key} id`);
-      ids.add(row.id);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('Invalid project file');
+  }
+
+  // Accept BOTH canonical TuskFish `tables: { ... }` archives AND legacy Squid v1.0.x backups
+  const sourceTables =
+    data.tables && typeof data.tables === 'object' && !Array.isArray(data.tables) ? data.tables : null;
+
+  const tableMap = {};
+  for (const key of CORE_STORES) {
+    if (Object.hasOwn(data, key)) {
+      validateRowList(key, data[key]);
+      tableMap[key] = data[key];
+    } else if (sourceTables && Object.hasOwn(sourceTables, key)) {
+      validateRowList(key, sourceTables[key]);
+      tableMap[key] = sourceTables[key];
     }
   }
-  const txStores = hasMeta ? [...included, 'meta'] : included;
-  const db = await getDB();
-  const tx = db.transaction(txStores, 'readwrite');
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error || new Error('Import failed'));
-    tx.onabort = () => reject(tx.error || new Error('Import aborted'));
-    try {
-      for (const key of included) {
-        const store = tx.objectStore(key);
-        store.clear();
-        for (const row of data[key]) store.put(row);
-      }
-      if (hasMeta) {
-        const metaStore = tx.objectStore('meta');
-        const now = new Date().toISOString();
-        for (const [mKey, mVal] of Object.entries(data.meta)) {
-          metaStore.put({ key: String(mKey), value: mVal, updatedAt: now });
-        }
-      }
-    } catch (error) { tx.abort(); reject(error); }
-  });
+
+  for (const key of EXTRA_TUSKFISH_STORES) {
+    const raw = Object.hasOwn(data, key)
+      ? data[key]
+      : sourceTables && Object.hasOwn(sourceTables, key)
+        ? sourceTables[key]
+        : undefined;
+    if (raw !== undefined) {
+      validateRowList(key, raw);
+      tableMap[key] = raw;
+    }
+  }
+
+  const hasMeta = Object.hasOwn(data, 'meta') && data.meta && typeof data.meta === 'object' && !Array.isArray(data.meta);
+  if (Object.keys(tableMap).length === 0 && !hasMeta) {
+    throw new Error('No project records found');
+  }
+
+  return driver().replaceMany(tableMap, hasMeta ? data.meta : null);
 }
