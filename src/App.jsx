@@ -36,6 +36,7 @@ import {
   isEditableElement,
 } from './utils/shortcuts.js';
 import { buildRenovationStarterData } from './utils/starterTemplates.js';
+import { mountBigfinSquidBridge } from './integrations/bridgeTransport.js';
 
 const VIEWS = {
   dashboard:    'dashboard',
@@ -171,6 +172,42 @@ export default function App() {
       });
     }
   }, [recordRecent]);
+
+  /* ── Silent TuskFish / Bay Scallop Co-Installed API Bridge ─ */
+  const bridgeRef = useRef(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const reloadRef = useRef(handleDataReload);
+  reloadRef.current = handleDataReload;
+  const navigateRef = useRef(navigateTo);
+  navigateRef.current = navigateTo;
+
+  useEffect(() => {
+    const bridge = mountBigfinSquidBridge({
+      onDataChanged: async () => {
+        await reloadRef.current?.();
+      },
+      onNavigate: (viewId, opts = {}) => {
+        if (opts.sectionId) setFocusedSectionId(opts.sectionId);
+        if (opts.taskId) setFocusedTaskId(opts.taskId);
+        if (viewId && Object.values(VIEWS).includes(viewId)) {
+          navigateRef.current?.(viewId);
+        }
+      },
+      getSettings: () => settingsRef.current,
+    });
+    bridgeRef.current = bridge;
+    return () => {
+      bridge.unmount();
+      bridgeRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!loading && bridgeRef.current) {
+      bridgeRef.current.publishSnapshot();
+    }
+  }, [loading, tasks, vendors, owners, maintenanceEntries, settings]);
 
   const focusPageSearch = useCallback(() => {
     const existingInput = document.getElementById('global-search-input');

@@ -39,6 +39,7 @@ import {
 } from '../storage/fileSystem.js';
 
 import { parseExcelTasks } from '../storage/excelImporter.js';
+import { dispatchTuskFishHook } from '../integrations/tuskfishContract.js';
 
 /* ── Tasks ──────────────────────────────────────────────────── */
 
@@ -50,18 +51,21 @@ export async function fetchTasks() {
 export async function createTask(task) {
   const created = await dbCreateTask(task);
   triggerAutoSave();
+  dispatchTuskFishHook('task-created', { task: created });
   return created;
 }
 
 export async function updateTask(id, updates) {
   const updated = await dbUpdateTask(id, updates);
   triggerAutoSave();
+  dispatchTuskFishHook('task-updated', { task: updated });
   return updated;
 }
 
 export async function deleteTask(id) {
   const res = await dbDeleteTask(id);
   triggerAutoSave();
+  dispatchTuskFishHook('task-deleted', { id });
   return res;
 }
 
@@ -81,6 +85,7 @@ export async function fetchMaintenance() {
 export async function createMaintenance(entry) {
   const created = await dbCreateMaintenance(entry);
   triggerAutoSave();
+  dispatchTuskFishHook('maintenance-created', { entry: created });
   return created;
 }
 
@@ -106,24 +111,28 @@ export async function fetchVendors() {
 export async function createVendor(vendor) {
   const created = await dbCreateVendor(vendor);
   triggerAutoSave();
+  dispatchTuskFishHook('vendor-created', { vendor: created });
   return created;
 }
 
 export async function updateVendor(id, updates) {
   const updated = await dbUpdateVendor(id, updates);
   triggerAutoSave();
+  dispatchTuskFishHook('vendor-updated', { vendor: updated });
   return updated;
 }
 
 export async function deleteVendor(id) {
   const res = await dbDeleteVendor(id);
   triggerAutoSave();
+  dispatchTuskFishHook('vendor-deleted', { id });
   return res;
 }
 
 export async function addVendorInteraction(vendorId, interaction) {
   const created = await dbAddVendorInteraction(vendorId, interaction);
   triggerAutoSave();
+  dispatchTuskFishHook('vendor-interaction', { vendorId, interaction: created });
   return created;
 }
 

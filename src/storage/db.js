@@ -149,11 +149,70 @@ export async function dbCreateTask(taskData) {
     vendorId: taskData.vendorId ?? null,
     ownerId: taskData.ownerId ?? null,
     supplies: Array.isArray(taskData.supplies) ? taskData.supplies : [],
-    createdAt: now
+    ...(taskData.trade ? { trade: String(taskData.trade) } : {}),
+    ...(taskData.externalRef ? { externalRef: String(taskData.externalRef) } : {}),
+    ...(taskData.scallopRef && typeof taskData.scallopRef === 'object' ? { scallopRef: taskData.scallopRef } : {}),
+    ...(taskData.tuskfish && typeof taskData.tuskfish === 'object' ? { tuskfish: taskData.tuskfish } : {}),
+    ...(typeof taskData.estimatedCost === 'number' && Number.isFinite(taskData.estimatedCost)
+      ? { estimatedCost: taskData.estimatedCost }
+      : {}),
+    createdAt: taskData.createdAt || now
   };
 
   await putInStore(db, 'tasks', newTask);
   return newTask;
+}
+
+export async function dbBulkPutTasks(taskList) {
+  if (!Array.isArray(taskList) || taskList.length === 0) return [];
+  const db = await getDB();
+  const now = new Date().toISOString();
+  const normalized = taskList.map((taskData) => ({
+    id: taskData.id || crypto.randomUUID(),
+    parentId: taskData.parentId ?? null,
+    order: taskData.order ?? 0,
+    name: (taskData.name || '').trim(),
+    taskType: taskData.taskType ?? 'task',
+    dependency: taskData.dependency ?? '',
+    dependsOnTaskId: taskData.dependsOnTaskId ?? null,
+    notes: taskData.notes ?? '',
+    targetDateStart: taskData.targetDateStart ?? null,
+    targetDateFinish: taskData.targetDateFinish ?? null,
+    dateStarted: taskData.dateStarted ?? null,
+    dateFinished: taskData.dateFinished ?? null,
+    duration: taskData.duration ?? 0,
+    status: taskData.status ?? 'Not Started',
+    delayed: Boolean(taskData.delayed),
+    percentComplete: taskData.percentComplete ?? 0,
+    isMilestone: Boolean(taskData.isMilestone),
+    milestoneText: taskData.milestoneText ?? '',
+    isHardware: Boolean(taskData.isHardware),
+    hardwareText: taskData.hardwareText ?? '',
+    vendorId: taskData.vendorId ?? null,
+    ownerId: taskData.ownerId ?? null,
+    supplies: Array.isArray(taskData.supplies) ? taskData.supplies : [],
+    ...(taskData.trade ? { trade: String(taskData.trade) } : {}),
+    ...(taskData.externalRef ? { externalRef: String(taskData.externalRef) } : {}),
+    ...(taskData.scallopRef && typeof taskData.scallopRef === 'object' ? { scallopRef: taskData.scallopRef } : {}),
+    ...(taskData.tuskfish && typeof taskData.tuskfish === 'object' ? { tuskfish: taskData.tuskfish } : {}),
+    ...(typeof taskData.estimatedCost === 'number' && Number.isFinite(taskData.estimatedCost)
+      ? { estimatedCost: taskData.estimatedCost }
+      : {}),
+    createdAt: taskData.createdAt || now
+  }));
+
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('tasks', 'readwrite');
+    const store = tx.objectStore('tasks');
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error || new Error('Bulk task save failed'));
+    tx.onabort = () => reject(tx.error || new Error('Bulk task save aborted'));
+    for (const item of normalized) {
+      store.put(item);
+    }
+  });
+
+  return normalized;
 }
 
 async function mutateTasks(change) {
@@ -283,12 +342,25 @@ export async function dbCreateVendor(vendorData) {
     id,
     name: vendorData.name || '',
     company: vendorData.company || '',
+    category: vendorData.category || '',
     phone: vendorData.phone || '',
     email: vendorData.email || '',
     address: vendorData.address || '',
     accountNumber: vendorData.accountNumber || '',
+    website: vendorData.website || '',
+    onlineAccess: vendorData.onlineAccess || '',
+    username: vendorData.username || '',
+    password: vendorData.password || '',
     notes: vendorData.notes || '',
     interactions: Array.isArray(vendorData.interactions) ? vendorData.interactions : [],
+    ...(Array.isArray(vendorData.trades) ? { trades: vendorData.trades } : {}),
+    ...(vendorData.source ? { source: String(vendorData.source) } : {}),
+    ...(vendorData.tuskfishVendorId ? { tuskfishVendorId: String(vendorData.tuskfishVendorId) } : {}),
+    ...(vendorData.tuskfishProfileUrl ? { tuskfishProfileUrl: String(vendorData.tuskfishProfileUrl) } : {}),
+    ...(vendorData.licenseNumber ? { licenseNumber: String(vendorData.licenseNumber) } : {}),
+    ...(typeof vendorData.verified === 'boolean' ? { verified: vendorData.verified } : {}),
+    ...(vendorData.serviceArea ? { serviceArea: String(vendorData.serviceArea) } : {}),
+    ...(vendorData.externalMeta && typeof vendorData.externalMeta === 'object' ? { externalMeta: vendorData.externalMeta } : {}),
     createdAt: vendorData.createdAt || new Date().toISOString().split('T')[0]
   };
 
@@ -443,17 +515,66 @@ export async function dbDeleteOwner(id) {
 }
 
 // ---------------------------------------------------------------------------
+// Meta Store API (Integration state, linked Scallop takeoffs, dispatch fleet)
+// ---------------------------------------------------------------------------
+
+export async function dbGetMeta(key, defaultValue = null) {
+  const db = await getDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('meta', 'readonly');
+    const store = tx.objectStore('meta');
+    const req = store.get(key);
+    req.onsuccess = () => {
+      resolve(req.result ? req.result.value : defaultValue);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function dbSetMeta(key, value) {
+  const db = await getDB();
+  const record = { key: String(key), value, updatedAt: new Date().toISOString() };
+  await putInStore(db, 'meta', record);
+  return value;
+}
+
+export async function dbDeleteMeta(key) {
+  const db = await getDB();
+  return deleteFromStore(db, 'meta', String(key));
+}
+
+export async function dbGetAllMeta() {
+  const db = await getDB();
+  const rows = await getAllFromStore(db, 'meta');
+  const out = {};
+  for (const row of rows) {
+    if (row && typeof row.key === 'string') {
+      out[row.key] = row.value;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Full Project Export & Import (All Stores)
 // ---------------------------------------------------------------------------
 
 export async function dbExportAllData() {
   const db = await getDB();
-  const [tasks, vendors, maintenance, owners] = await Promise.all([
+  const [tasks, vendors, maintenance, owners, metaRows] = await Promise.all([
     getAllFromStore(db, 'tasks'),
     getAllFromStore(db, 'vendors'),
     getAllFromStore(db, 'maintenance'),
-    getAllFromStore(db, 'owners')
+    getAllFromStore(db, 'owners'),
+    getAllFromStore(db, 'meta')
   ]);
+
+  const meta = {};
+  for (const row of metaRows) {
+    if (row && typeof row.key === 'string') {
+      meta[row.key] = row.value;
+    }
+  }
 
   return {
     version: '1.0.1',
@@ -461,7 +582,8 @@ export async function dbExportAllData() {
     tasks,
     vendors,
     maintenance,
-    owners
+    owners,
+    ...(Object.keys(meta).length > 0 ? { meta } : {})
   };
 }
 
@@ -469,7 +591,8 @@ export async function dbImportAllData(data) {
   const stores = ['tasks', 'vendors', 'maintenance', 'owners'];
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid project file');
   const included = stores.filter(key => Object.hasOwn(data, key));
-  if (!included.length) throw new Error('No project records found');
+  const hasMeta = Object.hasOwn(data, 'meta') && data.meta && typeof data.meta === 'object' && !Array.isArray(data.meta);
+  if (!included.length && !hasMeta) throw new Error('No project records found');
   for (const key of included) {
     if (!Array.isArray(data[key])) throw new Error(`Invalid ${key} list`);
     const ids = new Set();
@@ -478,8 +601,9 @@ export async function dbImportAllData(data) {
       ids.add(row.id);
     }
   }
+  const txStores = hasMeta ? [...included, 'meta'] : included;
   const db = await getDB();
-  const tx = db.transaction(included, 'readwrite');
+  const tx = db.transaction(txStores, 'readwrite');
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve(true);
     tx.onerror = () => reject(tx.error || new Error('Import failed'));
@@ -489,6 +613,13 @@ export async function dbImportAllData(data) {
         const store = tx.objectStore(key);
         store.clear();
         for (const row of data[key]) store.put(row);
+      }
+      if (hasMeta) {
+        const metaStore = tx.objectStore('meta');
+        const now = new Date().toISOString();
+        for (const [mKey, mVal] of Object.entries(data.meta)) {
+          metaStore.put({ key: String(mKey), value: mVal, updatedAt: now });
+        }
       }
     } catch (error) { tx.abort(); reject(error); }
   });
